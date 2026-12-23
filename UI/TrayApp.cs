@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using AsciiWallpaper.Core.Monitoring;
 using AsciiWallpaper.Core.Rendering;
+using AsciiWallpaper.Core.Widgets;
 using AsciiWallpaper.Core.Win32;
 using Microsoft.Web.WebView2.Core;
 
@@ -16,15 +17,25 @@ public sealed class TrayApp : ApplicationContext
 {
     private readonly WorkerWHelper _workerWHelper;
     private readonly FullscreenMonitor _fullscreenMonitor;
+    private readonly WeatherService _weatherService;
+    private readonly MediaService _mediaService;
+    private readonly NotesService _notesService;
+
     private readonly List<AsciiCanvasForm> _canvasForms = [];
     private readonly Dictionary<AsciiEffect, ToolStripMenuItem> _effectMenuItems = [];
     private readonly ContextMenuStrip _contextMenu;
+    private readonly ToolStripMenuItem _clockWidgetMenuItem;
+    private readonly ToolStripMenuItem _weatherWidgetMenuItem;
+    private readonly ToolStripMenuItem _mediaWidgetMenuItem;
+    private readonly ToolStripMenuItem _notesWidgetMenuItem;
     private readonly ToolStripMenuItem _pauseMenuItem;
     private readonly NotifyIcon _notifyIcon;
     private readonly Icon _trayIcon;
 
     private CoreWebView2Environment? _sharedWebViewEnvironment;
+    private NotesEditorForm? _notesEditorForm;
     private AsciiEffect _selectedEffect = AsciiEffect.MatrixRain;
+    private WidgetVisibilityState _widgetVisibility = WidgetVisibilityState.AllVisible;
     private FullscreenState _fullscreenState = FullscreenState.None;
     private bool _isManuallyPaused;
     private bool _isSafeMode;
@@ -37,6 +48,16 @@ public sealed class TrayApp : ApplicationContext
         _workerWHelper = new WorkerWHelper();
         _fullscreenMonitor = new FullscreenMonitor();
         _fullscreenMonitor.FullscreenStateChanged += OnFullscreenStateChanged;
+
+        _weatherService = new WeatherService();
+        _weatherService.WeatherUpdated += OnWeatherUpdated;
+
+        _mediaService = new MediaService();
+        _mediaService.MediaUpdated += OnMediaUpdated;
+
+        _notesService = new NotesService();
+        _notesService.NotesUpdated += OnNotesUpdated;
+
         _trayIcon = CreateTerminalTrayIcon();
 
         _contextMenu = new ContextMenuStrip();
@@ -46,6 +67,35 @@ public sealed class TrayApp : ApplicationContext
         AddEffectMenuItem(effectsMenu, "ASCII Wave", AsciiEffect.AsciiWave);
         AddEffectMenuItem(effectsMenu, "Starfield", AsciiEffect.Starfield);
         _contextMenu.Items.Add(effectsMenu);
+
+        ToolStripMenuItem widgetsMenu = new("Widget'lar");
+        _clockWidgetMenuItem = CreateWidgetToggleMenuItem("Saat", _widgetVisibility.Clock);
+        _weatherWidgetMenuItem = CreateWidgetToggleMenuItem("Hava Durumu", _widgetVisibility.Weather);
+        _mediaWidgetMenuItem = CreateWidgetToggleMenuItem("Medya", _widgetVisibility.Media);
+        _notesWidgetMenuItem = CreateWidgetToggleMenuItem("Notlar", _widgetVisibility.Notes);
+        widgetsMenu.DropDownItems.Add(_clockWidgetMenuItem);
+        widgetsMenu.DropDownItems.Add(_weatherWidgetMenuItem);
+        widgetsMenu.DropDownItems.Add(_mediaWidgetMenuItem);
+        widgetsMenu.DropDownItems.Add(_notesWidgetMenuItem);
+        _contextMenu.Items.Add(widgetsMenu);
+
+        ToolStripMenuItem mediaMenu = new("Medya Kontrolü");
+        ToolStripMenuItem playPauseItem = new("Oynat / Duraklat");
+        playPauseItem.Click += (_, _) => _ = _mediaService.PlayPauseAsync();
+        ToolStripMenuItem nextTrackItem = new("Sonraki Parça");
+        nextTrackItem.Click += (_, _) => _ = _mediaService.NextAsync();
+        ToolStripMenuItem prevTrackItem = new("Önceki Parça");
+        prevTrackItem.Click += (_, _) => _ = _mediaService.PreviousAsync();
+        mediaMenu.DropDownItems.Add(playPauseItem);
+        mediaMenu.DropDownItems.Add(nextTrackItem);
+        mediaMenu.DropDownItems.Add(prevTrackItem);
+        _contextMenu.Items.Add(mediaMenu);
+
+        ToolStripMenuItem editNotesItem = new("Notları Düzenle...");
+        editNotesItem.Click += OnEditNotesClicked;
+        _contextMenu.Items.Add(editNotesItem);
+
+        _contextMenu.Items.Add(new ToolStripSeparator());
 
         _pauseMenuItem = new ToolStripMenuItem("Duraklat");
         _pauseMenuItem.Click += OnPauseToggleClicked;
@@ -77,16 +127,35 @@ public sealed class TrayApp : ApplicationContext
             return;
         }
 
+        bool hasPrimaryFlag = false;
+        for (int i = 0; i < screens.Length; i++)
+        {
+            if (screens[i].Primary)
+            {
+                hasPrimaryFlag = true;
+                break;
+            }
+        }
+
         int attachedCount = 0;
         for (int i = 0; i < screens.Length; i++)
         {
             Screen screen = screens[i];
-            AsciiCanvasForm form = new(i + 1, screen.Bounds);
+            bool showWidgetsOnMonitor = hasPrimaryFlag ? screen.Primary : i == 0;
+            AsciiCanvasForm form = new(i + 1, screen.Bounds, showWidgetsOnMonitor);
             form.Show();
 
             bool attached = _workerWHelper.Attach(form.Handle, screen.Bounds);
             if (attached)
             {
+                if (showWidgetsOnMonitor)
+                {
+                    form.SetWidgetVisibility(_widgetVisibility);
+                    form.UpdateWeather(_weatherService.CurrentSnapshot);
+                    form.UpdateMedia(_mediaService.CurrentSnapshot);
+                    form.UpdateNotes(_notesService.Lines);
+                }
+
                 _canvasForms.Add(form);
                 attachedCount++;
             }
@@ -108,6 +177,8 @@ public sealed class TrayApp : ApplicationContext
         }
 
         _fullscreenMonitor.Start();
+        _weatherService.Start();
+        _mediaService.Start();
         _ = InitializeSharedWebViewsAsync();
     }
 
@@ -120,6 +191,106 @@ public sealed class TrayApp : ApplicationContext
         item.Click += (_, _) => SelectEffect(effect);
         parentMenu.DropDownItems.Add(item);
         _effectMenuItems[effect] = item;
+    }
+
+    private ToolStripMenuItem CreateWidgetToggleMenuItem(string label, bool initialChecked)
+    {
+        ToolStripMenuItem item = new(label)
+        {
+            CheckOnClick = true,
+            Checked = initialChecked
+        };
+        item.CheckedChanged += OnWidgetVisibilityChanged;
+        return item;
+    }
+
+    private void OnWidgetVisibilityChanged(object? sender, EventArgs e)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        _widgetVisibility = new WidgetVisibilityState(
+            Clock: _clockWidgetMenuItem.Checked,
+            Weather: _weatherWidgetMenuItem.Checked,
+            Media: _mediaWidgetMenuItem.Checked,
+            Notes: _notesWidgetMenuItem.Checked);
+
+        PushToWidgetMonitors(form => form.SetWidgetVisibility(_widgetVisibility));
+    }
+
+    private void OnWeatherUpdated(WeatherSnapshot snapshot)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        PushToWidgetMonitors(form => form.UpdateWeather(snapshot));
+    }
+
+    private void OnMediaUpdated(MediaSnapshot snapshot)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        PushToWidgetMonitors(form => form.UpdateMedia(snapshot));
+    }
+
+    private void OnNotesUpdated(IReadOnlyList<string> lines)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        PushToWidgetMonitors(form => form.UpdateNotes(lines));
+    }
+
+    private void PushToWidgetMonitors(Action<AsciiCanvasForm> updateAction)
+    {
+        for (int i = 0; i < _canvasForms.Count; i++)
+        {
+            AsciiCanvasForm form = _canvasForms[i];
+            if (!form.IsDisposed && form.ShowWidgets)
+            {
+                updateAction(form);
+            }
+        }
+    }
+
+    private void OnEditNotesClicked(object? sender, EventArgs e)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        if (_notesEditorForm is not null && !_notesEditorForm.IsDisposed)
+        {
+            if (_notesEditorForm.WindowState == FormWindowState.Minimized)
+            {
+                _notesEditorForm.WindowState = FormWindowState.Normal;
+            }
+
+            _notesEditorForm.BringToFront();
+            _notesEditorForm.Activate();
+            return;
+        }
+
+        _notesService.Reload();
+        _notesEditorForm = new NotesEditorForm(
+            initialText: _notesService.RawText,
+            notesFilePath: _notesService.NotesFilePath,
+            onSave: text => _notesService.SaveNotes(text),
+            windowIcon: _trayIcon);
+
+        _notesEditorForm.FormClosed += (_, _) => _notesEditorForm = null;
+        _notesEditorForm.Show();
+        _notesEditorForm.Activate();
     }
 
     private void SelectEffect(AsciiEffect effect)
@@ -278,6 +449,50 @@ public sealed class TrayApp : ApplicationContext
 
         _cleanedUp = true;
         Application.ApplicationExit -= OnApplicationExit;
+
+        try
+        {
+            _weatherService.WeatherUpdated -= OnWeatherUpdated;
+            _weatherService.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AsciiWallpaper][TrayApp] WeatherService temizlenirken hata: {ex.Message}");
+        }
+
+        try
+        {
+            _mediaService.MediaUpdated -= OnMediaUpdated;
+            _mediaService.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AsciiWallpaper][TrayApp] MediaService temizlenirken hata: {ex.Message}");
+        }
+
+        try
+        {
+            _notesService.NotesUpdated -= OnNotesUpdated;
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AsciiWallpaper][TrayApp] NotesService ayrılırken hata: {ex.Message}");
+        }
+
+        try
+        {
+            if (_notesEditorForm is not null && !_notesEditorForm.IsDisposed)
+            {
+                _notesEditorForm.Close();
+                _notesEditorForm.Dispose();
+            }
+
+            _notesEditorForm = null;
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AsciiWallpaper][TrayApp] NotesEditorForm kapatılırken hata: {ex.Message}");
+        }
 
         try
         {

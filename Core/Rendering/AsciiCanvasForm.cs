@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using AsciiWallpaper.Core.Widgets;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -28,9 +30,14 @@ public sealed class AsciiCanvasForm : Form
     private const int MaxFps = 120;
 
     private static readonly Color TerminalBackground = Color.FromArgb(13, 17, 23);
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
 
     private readonly int _monitorIndex;
     private readonly Rectangle _monitorBounds;
+    private readonly bool _showWidgets;
     private readonly WebView2 _webView;
     private bool _webViewInitialized;
     private bool _isDocumentReady;
@@ -40,10 +47,16 @@ public sealed class AsciiCanvasForm : Form
     private int _targetFps = DefaultFps;
     private bool _isPaused;
 
-    public AsciiCanvasForm(int monitorIndex, Rectangle monitorBounds)
+    private WidgetVisibilityState _widgetVisibility = WidgetVisibilityState.AllVisible;
+    private WeatherSnapshot? _weatherSnapshot;
+    private MediaSnapshot? _mediaSnapshot;
+    private string[]? _notesLines;
+
+    public AsciiCanvasForm(int monitorIndex, Rectangle monitorBounds, bool showWidgets = false)
     {
         _monitorIndex = monitorIndex;
         _monitorBounds = monitorBounds;
+        _showWidgets = showWidgets;
 
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -63,6 +76,8 @@ public sealed class AsciiCanvasForm : Form
     public int MonitorIndex => _monitorIndex;
 
     public Rectangle MonitorBounds => _monitorBounds;
+
+    public bool ShowWidgets => _showWidgets;
 
     public AsciiEffect CurrentEffect => _currentEffect;
 
@@ -117,7 +132,8 @@ public sealed class AsciiCanvasForm : Form
             _webView.NavigateToString(BuildInlineHtml(
                 ToEffectKey(_currentEffect),
                 _targetFps,
-                _isPaused));
+                _isPaused,
+                _showWidgets));
         }
         catch (Exception ex)
         {
@@ -137,7 +153,7 @@ public sealed class AsciiCanvasForm : Form
 
         if (InvokeRequired)
         {
-            BeginInvoke(() => SetEffect(effect));
+            SafeBeginInvoke(() => SetEffect(effect));
             return;
         }
 
@@ -147,7 +163,7 @@ public sealed class AsciiCanvasForm : Form
         }
 
         _currentEffect = effect;
-        PostEngineMessage(new EngineCommand("setEffect", ToEffectKey(effect), null, null));
+        PostJsonMessage("setEffect", new EngineCommand("setEffect", ToEffectKey(effect), null, null));
     }
 
     /// <summary>
@@ -162,7 +178,7 @@ public sealed class AsciiCanvasForm : Form
 
         if (InvokeRequired)
         {
-            BeginInvoke(() => SetFps(fps));
+            SafeBeginInvoke(() => SetFps(fps));
             return;
         }
 
@@ -173,11 +189,11 @@ public sealed class AsciiCanvasForm : Form
         }
 
         _targetFps = clampedFps;
-        PostEngineMessage(new EngineCommand("setFps", null, clampedFps, null));
+        PostJsonMessage("setFps", new EngineCommand("setFps", null, clampedFps, null));
     }
 
     /// <summary>
-    /// Stops the requestAnimationFrame render loop completely (0% CPU/GPU).
+    /// Stops the requestAnimationFrame render loop and widget tick timer completely (0% CPU/GPU).
     /// </summary>
     public void Pause()
     {
@@ -188,7 +204,7 @@ public sealed class AsciiCanvasForm : Form
 
         if (InvokeRequired)
         {
-            BeginInvoke(Pause);
+            SafeBeginInvoke(Pause);
             return;
         }
 
@@ -198,11 +214,11 @@ public sealed class AsciiCanvasForm : Form
         }
 
         _isPaused = true;
-        PostEngineMessage(new EngineCommand("pause", null, null, null));
+        PostJsonMessage("pause", new EngineCommand("pause", null, null, null));
     }
 
     /// <summary>
-    /// Resumes the requestAnimationFrame render loop.
+    /// Resumes the requestAnimationFrame render loop and widget tick timer.
     /// </summary>
     public void Resume()
     {
@@ -213,7 +229,7 @@ public sealed class AsciiCanvasForm : Form
 
         if (InvokeRequired)
         {
-            BeginInvoke(Resume);
+            SafeBeginInvoke(Resume);
             return;
         }
 
@@ -223,7 +239,130 @@ public sealed class AsciiCanvasForm : Form
         }
 
         _isPaused = false;
-        PostEngineMessage(new EngineCommand("resume", null, null, null));
+        PostJsonMessage("resume", new EngineCommand("resume", null, null, null));
+    }
+
+    /// <summary>
+    /// Updates which terminal widgets are visible on this monitor (no-op when ShowWidgets is false).
+    /// </summary>
+    public void SetWidgetVisibility(WidgetVisibilityState visibility)
+    {
+        if (!_showWidgets || _disposed || IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            SafeBeginInvoke(() => SetWidgetVisibility(visibility));
+            return;
+        }
+
+        if (Equals(_widgetVisibility, visibility) && _isDocumentReady)
+        {
+            return;
+        }
+
+        _widgetVisibility = visibility;
+        PostJsonMessage("setWidgetVisibility", new WidgetVisibilityCommand("setWidgetVisibility", visibility));
+    }
+
+    /// <summary>
+    /// Pushes updated weather data to the terminal weather box only when data changed.
+    /// </summary>
+    public void UpdateWeather(WeatherSnapshot snapshot)
+    {
+        if (!_showWidgets || _disposed || IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            SafeBeginInvoke(() => UpdateWeather(snapshot));
+            return;
+        }
+
+        if (Equals(_weatherSnapshot, snapshot) && _isDocumentReady)
+        {
+            return;
+        }
+
+        _weatherSnapshot = snapshot;
+        PostJsonMessage("updateWeather", new WeatherCommand("updateWeather", snapshot));
+    }
+
+    /// <summary>
+    /// Pushes updated SMTC media metadata/state to the terminal media box only when data changed.
+    /// </summary>
+    public void UpdateMedia(MediaSnapshot snapshot)
+    {
+        if (!_showWidgets || _disposed || IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            SafeBeginInvoke(() => UpdateMedia(snapshot));
+            return;
+        }
+
+        if (snapshot.HasSameContentAs(_mediaSnapshot) && _isDocumentReady)
+        {
+            return;
+        }
+
+        _mediaSnapshot = snapshot;
+        PostJsonMessage("updateMedia", new MediaCommand("updateMedia", snapshot));
+    }
+
+    /// <summary>
+    /// Pushes updated terminal notes to the notes box only when lines changed.
+    /// </summary>
+    public void UpdateNotes(IReadOnlyList<string> lines)
+    {
+        if (!_showWidgets || _disposed || IsDisposed)
+        {
+            return;
+        }
+
+        string[] copy = lines is string[] arr ? [.. arr] : [.. lines];
+
+        if (InvokeRequired)
+        {
+            SafeBeginInvoke(() => UpdateNotes(copy));
+            return;
+        }
+
+        if (_notesLines is not null && _notesLines.AsSpan().SequenceEqual(copy) && _isDocumentReady)
+        {
+            return;
+        }
+
+        _notesLines = copy;
+        PostJsonMessage("updateNotes", new NotesCommand("updateNotes", copy));
+    }
+
+    private void SafeBeginInvoke(Action action)
+    {
+        if (_disposed || IsDisposed || !IsHandleCreated)
+        {
+            return;
+        }
+
+        try
+        {
+            BeginInvoke(action);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Form disposed while marshaling.
+        }
+        catch (InvalidOperationException)
+        {
+            // Handle not ready or closing.
+        }
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
@@ -236,14 +375,24 @@ public sealed class AsciiCanvasForm : Form
         _isDocumentReady = true;
 
         // Reconcile any state changes that occurred while WebView2 was still loading.
-        PostEngineMessage(new EngineCommand(
+        PostJsonMessage("sync", new EngineCommand(
             "sync",
             ToEffectKey(_currentEffect),
             _targetFps,
             _isPaused));
+
+        if (_showWidgets)
+        {
+            PostJsonMessage("syncWidgets", new SyncWidgetsCommand(
+                "syncWidgets",
+                _widgetVisibility,
+                _weatherSnapshot,
+                _mediaSnapshot,
+                _notesLines));
+        }
     }
 
-    private void PostEngineMessage(EngineCommand command)
+    private void PostJsonMessage<T>(string messageType, T command)
     {
         if (_disposed || IsDisposed || !_isDocumentReady || _webView.IsDisposed || _webView.CoreWebView2 is null)
         {
@@ -252,12 +401,12 @@ public sealed class AsciiCanvasForm : Form
 
         try
         {
-            string payload = JsonSerializer.Serialize(command);
+            string payload = JsonSerializer.Serialize(command, JsonOptions);
             _webView.CoreWebView2.PostWebMessageAsJson(payload);
         }
         catch (Exception ex)
         {
-            Trace.TraceWarning($"[AsciiWallpaper][WebView2] Monitor #{_monitorIndex} mesaj gönderilemedi ({command.type}): {ex.Message}");
+            Trace.TraceWarning($"[AsciiWallpaper][WebView2] Monitor #{_monitorIndex} mesaj gönderilemedi ({messageType}): {ex.Message}");
         }
     }
 
@@ -272,13 +421,15 @@ public sealed class AsciiCanvasForm : Form
         };
     }
 
-    private static string BuildInlineHtml(string initialEffect, int initialFps, bool startPaused)
+    private static string BuildInlineHtml(string initialEffect, int initialFps, bool startPaused, bool showWidgets)
     {
         string pausedLiteral = startPaused ? "true" : "false";
+        string widgetsLiteral = showWidgets ? "true" : "false";
+        string widgetContainerClass = showWidgets ? string.Empty : "hidden";
 
         return $$"""
 <!DOCTYPE html>
-<html lang="en">
+<html lang="tr">
 <head>
 <meta charset="utf-8" />
 <style>
@@ -296,10 +447,115 @@ public sealed class AsciiCanvasForm : Form
     width: 100vw;
     height: 100vh;
   }
+  #widgetColumn {
+    position: fixed;
+    top: 24px;
+    right: 24px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 12px;
+    pointer-events: none;
+  }
+  #widgetColumn.hidden,
+  .terminal-widget.hidden {
+    display: none;
+  }
+  .terminal-widget {
+    background-color: rgba(13, 17, 23, 0.78);
+    color: #C9D1D9;
+    font-family: 'Cascadia Code', 'Consolas', monospace;
+    font-size: 13px;
+    line-height: 1.28;
+    white-space: pre;
+    width: fit-content;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  }
+  .t-line {
+    display: block;
+    white-space: pre;
+  }
+  .t-row {
+    display: flex;
+    align-items: stretch;
+  }
+  .t-cell {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: pre;
+    padding: 0 1ch;
+  }
+  .t-cell-center {
+    text-align: center;
+  }
+  .t-border { color: #2EA043; }
+  .t-title  { color: #00FF41; font-weight: 700; }
+  .t-accent { color: #00FF41; }
+  .t-bright { color: #E6EDF3; }
+  .t-muted  { color: #8B949E; }
+  .t-warn   { color: #E3B341; }
+  .t-cyan   { color: #58A6FF; }
+  .t-bar-empty { color: #30363D; }
+  #widgetNotes {
+    width: 36ch;
+  }
+  .t-notes-body {
+    position: relative;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 2px 2ch;
+    white-space: normal;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .t-notes-body::before,
+  .t-notes-body::after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 1px;
+    background-color: #2EA043;
+    pointer-events: none;
+  }
+  .t-notes-body::before {
+    left: calc(0.5ch - 0.5px);
+  }
+  .t-notes-body::after {
+    right: calc(0.5ch - 0.5px);
+  }
+  .note-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+  }
+  .note-bullet {
+    flex-shrink: 0;
+    color: #00FF41;
+  }
+  .note-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: #E6EDF3;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
 </style>
 </head>
 <body>
 <canvas id="asciiCanvas"></canvas>
+<div id="widgetColumn" class="{{widgetContainerClass}}">
+  <div id="widgetClock" class="terminal-widget"></div>
+  <div id="widgetWeather" class="terminal-widget"></div>
+  <div id="widgetMedia" class="terminal-widget"></div>
+  <div id="widgetNotes" class="terminal-widget"></div>
+</div>
 <script>
 (() => {
   const canvas = document.getElementById('asciiCanvas');
@@ -363,6 +619,425 @@ public sealed class AsciiCanvasForm : Form
   let starY = new Float32Array(0);
   let starZ = new Float32Array(0);
   let starPrevZ = new Float32Array(0);
+
+  // --- Terminal Widget state (Primary Monitor Only) ---
+  const showWidgets = {{widgetsLiteral}};
+  const widgetColumnEl = document.getElementById('widgetColumn');
+  const clockEl = document.getElementById('widgetClock');
+  const weatherEl = document.getElementById('widgetWeather');
+  const mediaEl = document.getElementById('widgetMedia');
+  const notesEl = document.getElementById('widgetNotes');
+
+  const BOX_INNER = 34; // Between ┌ and ┐ (32ch text + 2ch inner side padding)
+  const TEXT_MAX = 32;
+
+  const MONTHS_TR = [
+    'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
+    'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'
+  ];
+  const DAYS_TR = [
+    'Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'
+  ];
+
+  // 3-row block-art monospace digits using strictly { ' ', '█', '▀', '▄' }
+  const BIG_DIGITS = {
+    '0': ['█▀█', '█ █', '█▄█'],
+    '1': ['▄█ ', ' █ ', '▄█▄'],
+    '2': ['▀▀█', '▄▀▀', '█▄▄'],
+    '3': ['▀▀█', ' ▀█', '▄▄█'],
+    '4': ['█ █', '▀▀█', '  █'],
+    '5': ['█▀▀', '▀▀█', '▄▄█'],
+    '6': ['█▀▀', '█▀█', '█▄█'],
+    '7': ['▀▀█', '  █', '  █'],
+    '8': ['█▀█', '█▀█', '█▄█'],
+    '9': ['█▀█', '▀▀█', '▄▄█'],
+    ':': [' ',   '▄',   '▀'  ]
+  };
+
+  // Fixed 9-char ASCII weather icons (3 rows each)
+  const WEATHER_ICONS = {
+    'sun':           { cls: 't-warn',   lines: ['  \\ | /  ', ' - (O) - ', '  / | \\  '] },
+    'partly-cloudy': { cls: 't-warn',   lines: ['  \\ /    ', ' -(o).-. ', '  (____) '] },
+    'cloud':         { cls: 't-bright', lines: ['   .--.  ', ' .(    ).', ' (___.__)'] },
+    'fog':           { cls: 't-muted',  lines: ['  _ - _  ', '  - _ -  ', '  _ - _  '] },
+    'rain':          { cls: 't-cyan',   lines: ['   .--.  ', ' .(    ).', "  ' ' '  "] },
+    'snow':          { cls: 't-bright', lines: ['   .--.  ', ' .(    ).', '  * * *  '] },
+    'storm':         { cls: 't-warn',   lines: ['   .--.  ', ' .(    ).', "  / ' /  "] },
+    'offline':       { cls: 't-muted',  lines: ['  [ x ]  ', '  -----  ', '  [ ! ]  '] }
+  };
+
+  let widgetVisibility = { clock: true, weather: true, media: true, notes: true };
+  let weatherState = {
+    city: 'Istanbul',
+    temperatureC: null,
+    windSpeedKmh: null,
+    conditionText: 'OFFLINE',
+    iconKey: 'offline',
+    isOffline: true
+  };
+  let mediaState = {
+    hasMedia: false,
+    title: '',
+    artist: '',
+    status: 'None',
+    positionSeconds: 0,
+    durationSeconds: 0,
+    updatedAtMs: 0
+  };
+  let notesState = [];
+  let widgetTimerId = null;
+  let lastClockKey = '';
+  let lastMediaProgressKey = '';
+
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function sanitizeSingleLine(text) {
+    return String(text ?? '').replace(/[\r\n\t]+/g, ' ').trim();
+  }
+
+  function truncate(text, maxLen) {
+    const chars = Array.from(String(text ?? ''));
+    if (chars.length <= maxLen) {
+      return chars.join('');
+    }
+    if (maxLen <= 1) {
+      return '…';
+    }
+    return chars.slice(0, maxLen - 1).join('') + '…';
+  }
+
+  function padRight(text, width) {
+    const clean = truncate(text, width);
+    const len = Array.from(clean).length;
+    return len < width ? clean + ' '.repeat(width - len) : clean;
+  }
+
+  function buildBoxHtml(title, bodyRowsHtml) {
+    const titleTag = `[ ${title} ]`;
+    const dashCount = Math.max(1, BOX_INNER - 1 - Array.from(titleTag).length);
+    const topLine =
+      `<div class="t-line"><span class="t-border">┌─</span>` +
+      `<span class="t-title">${escapeHtml(titleTag)}</span>` +
+      `<span class="t-border">${'─'.repeat(dashCount)}┐</span></div>`;
+    const bottomLine =
+      `<div class="t-line"><span class="t-border">└${'─'.repeat(BOX_INNER)}┘</span></div>`;
+
+    let rowsHtml = '';
+    for (let i = 0; i < bodyRowsHtml.length; i++) {
+      const row = bodyRowsHtml[i];
+      const cellCls = row.center ? 't-cell t-cell-center' : 't-cell';
+      rowsHtml +=
+        `<div class="t-line t-row">` +
+        `<span class="t-border">│</span>` +
+        `<span class="${cellCls}">${row.html}</span>` +
+        `<span class="t-border">│</span>` +
+        `</div>`;
+    }
+
+    return topLine + rowsHtml + bottomLine;
+  }
+
+  function formatTwoDigits(n) {
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  function formatDuration(totalSeconds) {
+    const safe = Math.max(0, Math.floor(totalSeconds || 0));
+    const hours = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    const secs = safe % 60;
+    if (hours > 0) {
+      return `${hours}:${formatTwoDigits(mins)}:${formatTwoDigits(secs)}`;
+    }
+    return `${formatTwoDigits(mins)}:${formatTwoDigits(secs)}`;
+  }
+
+  function renderClockWidget(force) {
+    if (!showWidgets || !widgetVisibility.clock) {
+      return;
+    }
+
+    const now = new Date();
+    const hh = formatTwoDigits(now.getHours());
+    const mm = formatTwoDigits(now.getMinutes());
+    const ss = formatTwoDigits(now.getSeconds());
+    const timeStr = `${hh}:${mm}:${ss}`;
+    const clockKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${timeStr}`;
+    if (!force && clockKey === lastClockKey) {
+      return;
+    }
+    lastClockKey = clockKey;
+
+    const artRows = ['', '', ''];
+    for (let i = 0; i < timeStr.length; i++) {
+      const glyph = BIG_DIGITS[timeStr[i]] || BIG_DIGITS['0'];
+      const sep = i > 0 ? ' ' : '';
+      artRows[0] += sep + glyph[0];
+      artRows[1] += sep + glyph[1];
+      artRows[2] += sep + glyph[2];
+    }
+
+    const dateLine = `${now.getDate()} ${MONTHS_TR[now.getMonth()]} ${now.getFullYear()} • ${DAYS_TR[now.getDay()]}`;
+
+    clockEl.innerHTML = buildBoxHtml('SAAT', [
+      { html: '', center: false },
+      { html: `<span class="t-accent">${escapeHtml(artRows[0])}</span>`, center: true },
+      { html: `<span class="t-accent">${escapeHtml(artRows[1])}</span>`, center: true },
+      { html: `<span class="t-accent">${escapeHtml(artRows[2])}</span>`, center: true },
+      { html: '', center: false },
+      { html: `<span class="t-bright">${escapeHtml(truncate(dateLine, TEXT_MAX))}</span>`, center: true }
+    ]);
+  }
+
+  function renderWeatherWidget() {
+    if (!showWidgets || !widgetVisibility.weather) {
+      return;
+    }
+
+    const w = weatherState || { city: 'Istanbul', isOffline: true, iconKey: 'offline', conditionText: 'OFFLINE' };
+    const icon = WEATHER_ICONS[w.iconKey] || WEATHER_ICONS['offline'];
+    const cityText = sanitizeSingleLine(w.city || 'Istanbul');
+
+    let line0Right;
+    let line1Right;
+    let line2Right;
+
+    if (w.isOffline || w.temperatureC === null || w.temperatureC === undefined) {
+      line0Right = `<span class="t-muted">${escapeHtml(padRight('OFFLINE', 21))}</span>`;
+      line1Right = `<span class="t-bright">${escapeHtml(padRight(cityText, 21))}</span>`;
+      line2Right = `<span class="t-muted">${escapeHtml(padRight('Bağlantı bekleniyor', 21))}</span>`;
+    } else {
+      const tempStr = `${Number(w.temperatureC).toFixed(1)}°C`;
+      const condStr = sanitizeSingleLine(w.conditionText || '');
+      const tempAndCond = truncate(`${tempStr}  ${condStr}`, 21);
+      const windStr = (w.windSpeedKmh !== null && w.windSpeedKmh !== undefined)
+        ? `Rüzgar: ${Number(w.windSpeedKmh).toFixed(1)} km/s`
+        : '';
+
+      line0Right = `<span class="t-accent">${escapeHtml(tempStr)}</span>` +
+                   `<span class="t-bright">${escapeHtml(padRight(tempAndCond.slice(tempStr.length), Math.max(0, 21 - Array.from(tempStr).length)))}</span>`;
+      line1Right = `<span class="t-bright">${escapeHtml(padRight(cityText, 21))}</span>`;
+      line2Right = `<span class="t-muted">${escapeHtml(padRight(windStr, 21))}</span>`;
+    }
+
+    const iconCls = icon.cls;
+    weatherEl.innerHTML = buildBoxHtml('HAVA DURUMU', [
+      { html: `<span class="${iconCls}">${escapeHtml(icon.lines[0])}</span>  ${line0Right}`, center: false },
+      { html: `<span class="${iconCls}">${escapeHtml(icon.lines[1])}</span>  ${line1Right}`, center: false },
+      { html: `<span class="${iconCls}">${escapeHtml(icon.lines[2])}</span>  ${line2Right}`, center: false }
+    ]);
+  }
+
+  function computeEffectiveMediaPosition() {
+    if (!mediaState || !mediaState.hasMedia) {
+      return 0;
+    }
+    let pos = Number(mediaState.positionSeconds) || 0;
+    const dur = Number(mediaState.durationSeconds) || 0;
+    if (mediaState.status === 'Playing' && mediaState.updatedAtMs > 0) {
+      const elapsedSec = Math.max(0, (Date.now() - mediaState.updatedAtMs) / 1000);
+      pos += elapsedSec;
+    }
+    if (dur > 0) {
+      pos = Math.min(dur, Math.max(0, pos));
+    } else {
+      pos = Math.max(0, pos);
+    }
+    return pos;
+  }
+
+  function renderMediaWidget(force) {
+    if (!showWidgets || !widgetVisibility.media) {
+      return;
+    }
+
+    if (!mediaState || !mediaState.hasMedia) {
+      if (!force && lastMediaProgressKey === 'NO_MEDIA') {
+        return;
+      }
+      lastMediaProgressKey = 'NO_MEDIA';
+      mediaEl.innerHTML = buildBoxHtml('MEDYA', [
+        { html: `<span class="t-muted">[ NO MEDIA ]</span>`, center: true }
+      ]);
+      return;
+    }
+
+    const isPlaying = mediaState.status === 'Playing';
+    const pos = computeEffectiveMediaPosition();
+    const dur = Math.max(0, Number(mediaState.durationSeconds) || 0);
+    const roundedPos = Math.floor(pos);
+    const mediaKey = `${mediaState.title}|${mediaState.artist}|${mediaState.status}|${roundedPos}|${Math.floor(dur)}`;
+    if (!force && mediaKey === lastMediaProgressKey) {
+      return;
+    }
+    lastMediaProgressKey = mediaKey;
+
+    const badgeHtml = isPlaying
+      ? `<span class="t-accent">[ ▶ PLAYING ]</span>`
+      : `<span class="t-warn">[ ❚❚ PAUSED ]</span>`;
+
+    const titleText = truncate(sanitizeSingleLine(mediaState.title || 'Bilinmeyen Parça'), TEXT_MAX - 2);
+    const artistRaw = sanitizeSingleLine(mediaState.artist || '');
+    const artistText = artistRaw ? truncate(artistRaw, TEXT_MAX - 2) : '—';
+
+    let progressHtml;
+    if (dur > 0) {
+      const timeText = `${formatDuration(pos)}/${formatDuration(dur)}`;
+      const barSlots = Math.max(10, TEXT_MAX - timeText.length - 3);
+      const ratio = Math.max(0, Math.min(1, pos / dur));
+      const filled = Math.round(ratio * barSlots);
+      const empty = barSlots - filled;
+      progressHtml =
+        `<span class="t-border">[</span>` +
+        `<span class="t-accent">${'█'.repeat(filled)}</span>` +
+        `<span class="t-bar-empty">${'░'.repeat(empty)}</span>` +
+        `<span class="t-border">]</span> ` +
+        `<span class="t-muted">${escapeHtml(timeText)}</span>`;
+    } else {
+      const barSlots = 22;
+      progressHtml =
+        `<span class="t-border">[</span>` +
+        `<span class="t-bar-empty">${'░'.repeat(barSlots)}</span>` +
+        `<span class="t-border">]</span> ` +
+        `<span class="t-muted">${isPlaying ? 'LIVE' : '--:--'}</span>`;
+    }
+
+    mediaEl.innerHTML = buildBoxHtml('MEDYA', [
+      { html: badgeHtml, center: false },
+      { html: `<span class="t-accent">♪ </span><span class="t-bright">${escapeHtml(titleText)}</span>`, center: false },
+      { html: `<span class="t-muted">  ${escapeHtml(artistText)}</span>`, center: false },
+      { html: progressHtml, center: false }
+    ]);
+  }
+
+  function getValidNoteLines() {
+    if (!Array.isArray(notesState)) {
+      return [];
+    }
+    const valid = [];
+    for (let i = 0; i < notesState.length; i++) {
+      const cleaned = String(notesState[i] ?? '').replace(/[\r\n]+/g, ' ').trim();
+      if (cleaned.length > 0) {
+        valid.push(cleaned);
+      }
+    }
+    return valid;
+  }
+
+  function updateColumnVisibility() {
+    if (!showWidgets) {
+      widgetColumnEl.classList.add('hidden');
+      return;
+    }
+    const hasVisibleNotes = widgetVisibility.notes && getValidNoteLines().length > 0;
+    const anyVisible = widgetVisibility.clock || widgetVisibility.weather || widgetVisibility.media || hasVisibleNotes;
+    widgetColumnEl.classList.toggle('hidden', !anyVisible);
+  }
+
+  function renderNotesWidget() {
+    if (!showWidgets) {
+      return;
+    }
+
+    const validLines = getValidNoteLines();
+    const isVisible = widgetVisibility.notes && validLines.length > 0;
+    notesEl.classList.toggle('hidden', !isVisible);
+
+    if (!isVisible) {
+      notesEl.innerHTML = '';
+      updateColumnVisibility();
+      return;
+    }
+
+    const titleTag = '[ NOTLAR ]';
+    const dashCount = Math.max(1, BOX_INNER - 1 - Array.from(titleTag).length);
+    const topLine =
+      `<div class="t-line"><span class="t-border">┌─</span>` +
+      `<span class="t-title">${escapeHtml(titleTag)}</span>` +
+      `<span class="t-border">${'─'.repeat(dashCount)}┐</span></div>`;
+    const bottomLine =
+      `<div class="t-line"><span class="t-border">└${'─'.repeat(BOX_INNER)}┘</span></div>`;
+
+    let itemsHtml = '';
+    for (let i = 0; i < validLines.length; i++) {
+      itemsHtml +=
+        `<div class="note-item">` +
+        `<span class="note-bullet">&gt;</span>` +
+        `<span class="note-text">${escapeHtml(validLines[i])}</span>` +
+        `</div>`;
+    }
+
+    notesEl.innerHTML =
+      topLine +
+      `<div class="t-notes-body">${itemsHtml}</div>` +
+      bottomLine;
+
+    updateColumnVisibility();
+  }
+
+  function applyWidgetVisibility() {
+    if (!showWidgets) {
+      widgetColumnEl.classList.add('hidden');
+      stopWidgetTimer();
+      return;
+    }
+
+    clockEl.classList.toggle('hidden', !widgetVisibility.clock);
+    weatherEl.classList.toggle('hidden', !widgetVisibility.weather);
+    mediaEl.classList.toggle('hidden', !widgetVisibility.media);
+
+    if (widgetVisibility.clock) renderClockWidget(true);
+    if (widgetVisibility.weather) renderWeatherWidget();
+    if (widgetVisibility.media) renderMediaWidget(true);
+    renderNotesWidget();
+
+    updateColumnVisibility();
+    syncWidgetTimer();
+  }
+
+  function tickWidgets() {
+    if (!showWidgets || isPaused) {
+      return;
+    }
+    if (widgetVisibility.clock) {
+      renderClockWidget(false);
+    }
+    if (widgetVisibility.media && mediaState && mediaState.hasMedia && mediaState.status === 'Playing') {
+      renderMediaWidget(false);
+    }
+  }
+
+  function stopWidgetTimer() {
+    if (widgetTimerId !== null) {
+      clearInterval(widgetTimerId);
+      widgetTimerId = null;
+    }
+  }
+
+  function syncWidgetTimer() {
+    if (!showWidgets || isPaused) {
+      stopWidgetTimer();
+      return;
+    }
+
+    const needsTick = widgetVisibility.clock ||
+      (widgetVisibility.media && mediaState && mediaState.hasMedia && mediaState.status === 'Playing');
+
+    if (!needsTick) {
+      stopWidgetTimer();
+      return;
+    }
+
+    if (widgetTimerId === null) {
+      tickWidgets();
+      widgetTimerId = setInterval(tickWidgets, 1000);
+    }
+  }
 
   function randomMatrixCharIndex() {
     return (Math.random() * MATRIX_CHARS.length) | 0;
@@ -721,6 +1396,7 @@ public sealed class AsciiCanvasForm : Form
     }
     isPaused = true;
     stopLoop();
+    stopWidgetTimer();
   }
 
   function resume() {
@@ -729,6 +1405,46 @@ public sealed class AsciiCanvasForm : Form
     }
     isPaused = false;
     startLoop();
+    if (showWidgets) {
+      renderClockWidget(false);
+      renderMediaWidget(false);
+      syncWidgetTimer();
+    }
+  }
+
+  function updateVisibility(vis) {
+    if (!vis || typeof vis !== 'object') {
+      return;
+    }
+    widgetVisibility = {
+      clock: vis.clock !== false,
+      weather: vis.weather !== false,
+      media: vis.media !== false,
+      notes: vis.notes !== false
+    };
+    applyWidgetVisibility();
+  }
+
+  function updateWeather(weather) {
+    if (!weather || typeof weather !== 'object') {
+      return;
+    }
+    weatherState = weather;
+    renderWeatherWidget();
+  }
+
+  function updateMedia(media) {
+    if (!media || typeof media !== 'object') {
+      return;
+    }
+    mediaState = media;
+    renderMediaWidget(true);
+    syncWidgetTimer();
+  }
+
+  function updateNotes(notes) {
+    notesState = Array.isArray(notes) ? notes : [];
+    renderNotesWidget();
   }
 
   function handleCommand(cmd) {
@@ -762,6 +1478,34 @@ public sealed class AsciiCanvasForm : Form
           resume();
         }
         break;
+      case 'setWidgetVisibility':
+        updateVisibility(cmd.visibility);
+        break;
+      case 'updateWeather':
+        updateWeather(cmd.weather);
+        break;
+      case 'updateMedia':
+        updateMedia(cmd.media);
+        break;
+      case 'updateNotes':
+        updateNotes(cmd.notes);
+        break;
+      case 'syncWidgets':
+        if (cmd.weather) {
+          weatherState = cmd.weather;
+        }
+        if (cmd.media) {
+          mediaState = cmd.media;
+        }
+        if (Array.isArray(cmd.notes)) {
+          notesState = cmd.notes;
+        }
+        if (cmd.visibility) {
+          updateVisibility(cmd.visibility);
+        } else {
+          applyWidgetVisibility();
+        }
+        break;
     }
   }
 
@@ -782,6 +1526,9 @@ public sealed class AsciiCanvasForm : Form
   });
 
   configureCanvas();
+  if (showWidgets) {
+    applyWidgetVisibility();
+  }
   if (!isPaused) {
     startLoop();
   }
@@ -814,4 +1561,14 @@ public sealed class AsciiCanvasForm : Form
     }
 
     private sealed record EngineCommand(string type, string? effect, int? fps, bool? paused);
+    private sealed record WidgetVisibilityCommand(string type, WidgetVisibilityState visibility);
+    private sealed record WeatherCommand(string type, WeatherSnapshot weather);
+    private sealed record MediaCommand(string type, MediaSnapshot media);
+    private sealed record NotesCommand(string type, IReadOnlyList<string> notes);
+    private sealed record SyncWidgetsCommand(
+        string type,
+        WidgetVisibilityState visibility,
+        WeatherSnapshot? weather,
+        MediaSnapshot? media,
+        IReadOnlyList<string>? notes);
 }
