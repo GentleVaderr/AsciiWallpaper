@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using AsciiWallpaper.Core.Monitoring;
 using AsciiWallpaper.Core.Rendering;
 using AsciiWallpaper.Core.Win32;
 using Microsoft.Web.WebView2.Core;
@@ -14,12 +15,19 @@ namespace AsciiWallpaper.UI;
 public sealed class TrayApp : ApplicationContext
 {
     private readonly WorkerWHelper _workerWHelper;
+    private readonly FullscreenMonitor _fullscreenMonitor;
     private readonly List<AsciiCanvasForm> _canvasForms = [];
+    private readonly Dictionary<AsciiEffect, ToolStripMenuItem> _effectMenuItems = [];
     private readonly ContextMenuStrip _contextMenu;
+    private readonly ToolStripMenuItem _pauseMenuItem;
     private readonly NotifyIcon _notifyIcon;
     private readonly Icon _trayIcon;
 
     private CoreWebView2Environment? _sharedWebViewEnvironment;
+    private AsciiEffect _selectedEffect = AsciiEffect.MatrixRain;
+    private FullscreenState _fullscreenState = FullscreenState.None;
+    private bool _isManuallyPaused;
+    private bool _isSafeMode;
     private bool _cleanedUp;
 
     public TrayApp()
@@ -27,9 +35,24 @@ public sealed class TrayApp : ApplicationContext
         Application.ApplicationExit += OnApplicationExit;
 
         _workerWHelper = new WorkerWHelper();
+        _fullscreenMonitor = new FullscreenMonitor();
+        _fullscreenMonitor.FullscreenStateChanged += OnFullscreenStateChanged;
         _trayIcon = CreateTerminalTrayIcon();
 
         _contextMenu = new ContextMenuStrip();
+
+        ToolStripMenuItem effectsMenu = new("Efektler");
+        AddEffectMenuItem(effectsMenu, "Matrix Rain", AsciiEffect.MatrixRain);
+        AddEffectMenuItem(effectsMenu, "ASCII Wave", AsciiEffect.AsciiWave);
+        AddEffectMenuItem(effectsMenu, "Starfield", AsciiEffect.Starfield);
+        _contextMenu.Items.Add(effectsMenu);
+
+        _pauseMenuItem = new ToolStripMenuItem("Duraklat");
+        _pauseMenuItem.Click += OnPauseToggleClicked;
+        _contextMenu.Items.Add(_pauseMenuItem);
+
+        _contextMenu.Items.Add(new ToolStripSeparator());
+
         ToolStripMenuItem exitItem = new("Çıkış");
         exitItem.Click += OnExitClicked;
         _contextMenu.Items.Add(exitItem);
@@ -84,7 +107,103 @@ public sealed class TrayApp : ApplicationContext
             return;
         }
 
+        _fullscreenMonitor.Start();
         _ = InitializeSharedWebViewsAsync();
+    }
+
+    private void AddEffectMenuItem(ToolStripMenuItem parentMenu, string label, AsciiEffect effect)
+    {
+        ToolStripMenuItem item = new(label)
+        {
+            Checked = effect == _selectedEffect
+        };
+        item.Click += (_, _) => SelectEffect(effect);
+        parentMenu.DropDownItems.Add(item);
+        _effectMenuItems[effect] = item;
+    }
+
+    private void SelectEffect(AsciiEffect effect)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        _selectedEffect = effect;
+        foreach (KeyValuePair<AsciiEffect, ToolStripMenuItem> pair in _effectMenuItems)
+        {
+            pair.Value.Checked = pair.Key == effect;
+        }
+
+        for (int i = 0; i < _canvasForms.Count; i++)
+        {
+            AsciiCanvasForm form = _canvasForms[i];
+            if (!form.IsDisposed)
+            {
+                form.SetEffect(effect);
+            }
+        }
+    }
+
+    private void OnPauseToggleClicked(object? sender, EventArgs e)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        _isManuallyPaused = !_isManuallyPaused;
+        _pauseMenuItem.Text = _isManuallyPaused ? "Devam Et" : "Duraklat";
+        ApplyPauseState();
+    }
+
+    private void OnFullscreenStateChanged(FullscreenState state)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        _fullscreenState = state;
+        ApplyPauseState();
+    }
+
+    private void ApplyPauseState()
+    {
+        bool anyAutoPaused = false;
+
+        for (int i = 0; i < _canvasForms.Count; i++)
+        {
+            AsciiCanvasForm form = _canvasForms[i];
+            if (form.IsDisposed)
+            {
+                continue;
+            }
+
+            bool autoPauseThisMonitor = _fullscreenState.CoversMonitor(form.MonitorBounds);
+            if (autoPauseThisMonitor)
+            {
+                anyAutoPaused = true;
+            }
+
+            if (_isManuallyPaused || autoPauseThisMonitor)
+            {
+                form.Pause();
+            }
+            else
+            {
+                form.Resume();
+            }
+        }
+
+        if (!_isSafeMode && !_cleanedUp)
+        {
+            _notifyIcon.Text = _isManuallyPaused
+                ? "AsciiWallpaper (Duraklatıldı)"
+                : anyAutoPaused
+                    ? "AsciiWallpaper (Tam Ekran - Duraklatıldı)"
+                    : "AsciiWallpaper";
+        }
     }
 
     private async Task InitializeSharedWebViewsAsync()
@@ -129,6 +248,7 @@ public sealed class TrayApp : ApplicationContext
 
     private void ShowSafeModeWarning(string safeMessage)
     {
+        _isSafeMode = true;
         Trace.TraceWarning($"[AsciiWallpaper][TrayApp] Güvenli mod aktif: {safeMessage}");
         _notifyIcon.Text = "AsciiWallpaper (Güvenli Mod)";
         _notifyIcon.ShowBalloonTip(
@@ -158,6 +278,16 @@ public sealed class TrayApp : ApplicationContext
 
         _cleanedUp = true;
         Application.ApplicationExit -= OnApplicationExit;
+
+        try
+        {
+            _fullscreenMonitor.FullscreenStateChanged -= OnFullscreenStateChanged;
+            _fullscreenMonitor.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AsciiWallpaper][TrayApp] FullscreenMonitor temizlenirken hata: {ex.Message}");
+        }
 
         try
         {
