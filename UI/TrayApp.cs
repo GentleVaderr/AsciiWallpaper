@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using AsciiWallpaper.Core.Config;
+using AsciiWallpaper.Core.Engine;
 using AsciiWallpaper.Core.Monitoring;
 using AsciiWallpaper.Core.Rendering;
 using AsciiWallpaper.Core.Widgets;
@@ -15,6 +17,7 @@ namespace AsciiWallpaper.UI;
 /// </summary>
 public sealed class TrayApp : ApplicationContext
 {
+    private readonly SettingsService _settingsService;
     private readonly WorkerWHelper _workerWHelper;
     private readonly FullscreenMonitor _fullscreenMonitor;
     private readonly WeatherService _weatherService;
@@ -34,9 +37,18 @@ public sealed class TrayApp : ApplicationContext
 
     private CoreWebView2Environment? _sharedWebViewEnvironment;
     private NotesEditorForm? _notesEditorForm;
+    private SettingsForm? _settingsForm;
+    private AppSettings _settings;
+    private GifAsciiData? _cachedGifData;
+    private string _loadedGifPath = string.Empty;
     private AsciiEffect _selectedEffect = AsciiEffect.MatrixRain;
+    private ThemePalette _activePalette = ColorThemeInfo.GetPalette(ColorTheme.TerminalGreen);
+    private EffectParamsPayload _effectParams = EffectParamsPayload.Default;
+    private int _targetFps = AppSettings.DefaultFps;
     private WidgetVisibilityState _widgetVisibility = WidgetVisibilityState.AllVisible;
+    private WidgetLayoutState _widgetLayout = WidgetLayoutState.Default;
     private FullscreenState _fullscreenState = FullscreenState.None;
+    private bool _suppressMenuEvents;
     private bool _isManuallyPaused;
     private bool _isSafeMode;
     private bool _cleanedUp;
@@ -45,11 +57,29 @@ public sealed class TrayApp : ApplicationContext
     {
         Application.ApplicationExit += OnApplicationExit;
 
+        _settingsService = new SettingsService();
+        _settings = _settingsService.Current;
+        _settings.StartWithWindows = StartupHelper.IsEnabled();
+
+        _selectedEffect = _settings.Effect;
+        _activePalette = ColorThemeInfo.ResolvePalette(_settings);
+        _effectParams = EffectParamsPayload.FromSettings(_settings);
+        _targetFps = _settings.TargetFps;
+        _widgetVisibility = new WidgetVisibilityState(
+            Clock: _settings.ShowClock,
+            Weather: _settings.ShowWeather,
+            Media: _settings.ShowMedia,
+            Notes: _settings.ShowNotes);
+        _widgetLayout = BuildWidgetLayout(_settings);
+
         _workerWHelper = new WorkerWHelper();
         _fullscreenMonitor = new FullscreenMonitor();
         _fullscreenMonitor.FullscreenStateChanged += OnFullscreenStateChanged;
 
-        _weatherService = new WeatherService();
+        _weatherService = new WeatherService(
+            cityName: _settings.WeatherCity,
+            latitude: _settings.Latitude,
+            longitude: _settings.Longitude);
         _weatherService.WeatherUpdated += OnWeatherUpdated;
 
         _mediaService = new MediaService();
@@ -62,10 +92,18 @@ public sealed class TrayApp : ApplicationContext
 
         _contextMenu = new ContextMenuStrip();
 
+        ToolStripMenuItem settingsItem = new("Ayarlar...");
+        settingsItem.Click += OnSettingsClicked;
+        _contextMenu.Items.Add(settingsItem);
+
+        _contextMenu.Items.Add(new ToolStripSeparator());
+
         ToolStripMenuItem effectsMenu = new("Efektler");
-        AddEffectMenuItem(effectsMenu, "Matrix Rain", AsciiEffect.MatrixRain);
-        AddEffectMenuItem(effectsMenu, "ASCII Wave", AsciiEffect.AsciiWave);
-        AddEffectMenuItem(effectsMenu, "Starfield", AsciiEffect.Starfield);
+        for (int i = 0; i < AsciiEffectInfo.AllEffects.Count; i++)
+        {
+            AsciiEffect effect = AsciiEffectInfo.AllEffects[i];
+            AddEffectMenuItem(effectsMenu, AsciiEffectInfo.GetDisplayName(effect), effect);
+        }
         _contextMenu.Items.Add(effectsMenu);
 
         ToolStripMenuItem widgetsMenu = new("Widget'lar");
@@ -114,6 +152,7 @@ public sealed class TrayApp : ApplicationContext
             ContextMenuStrip = _contextMenu,
             Visible = true
         };
+        _notifyIcon.DoubleClick += OnSettingsClicked;
 
         AttachAllMonitors();
     }
@@ -148,8 +187,14 @@ public sealed class TrayApp : ApplicationContext
             bool attached = _workerWHelper.Attach(form.Handle, screen.Bounds);
             if (attached)
             {
+                form.SetThemePalette(_activePalette);
+                form.SetEffectParams(_effectParams);
+                form.SetFps(_targetFps);
+                form.SetEffect(_selectedEffect);
+
                 if (showWidgetsOnMonitor)
                 {
+                    form.SetWidgetLayout(_widgetLayout);
                     form.SetWidgetVisibility(_widgetVisibility);
                     form.UpdateWeather(_weatherService.CurrentSnapshot);
                     form.UpdateMedia(_mediaService.CurrentSnapshot);
@@ -180,6 +225,13 @@ public sealed class TrayApp : ApplicationContext
         _weatherService.Start();
         _mediaService.Start();
         _ = InitializeSharedWebViewsAsync();
+
+        if (_selectedEffect == AsciiEffect.CustomGif
+            && !string.IsNullOrWhiteSpace(_settings.CustomGifPath)
+            && File.Exists(_settings.CustomGifPath))
+        {
+            _ = LoadAndBroadcastGifAsync(_settings.CustomGifPath);
+        }
     }
 
     private void AddEffectMenuItem(ToolStripMenuItem parentMenu, string label, AsciiEffect effect)
@@ -206,7 +258,7 @@ public sealed class TrayApp : ApplicationContext
 
     private void OnWidgetVisibilityChanged(object? sender, EventArgs e)
     {
-        if (_cleanedUp)
+        if (_cleanedUp || _suppressMenuEvents)
         {
             return;
         }
@@ -217,7 +269,14 @@ public sealed class TrayApp : ApplicationContext
             Media: _mediaWidgetMenuItem.Checked,
             Notes: _notesWidgetMenuItem.Checked);
 
+        _settings.ShowClock = _widgetVisibility.Clock;
+        _settings.ShowWeather = _widgetVisibility.Weather;
+        _settings.ShowMedia = _widgetVisibility.Media;
+        _settings.ShowNotes = _widgetVisibility.Notes;
+        _settingsService.Save(_settings);
+
         PushToWidgetMonitors(form => form.SetWidgetVisibility(_widgetVisibility));
+        _settingsForm?.SyncFromSettings(_settings);
     }
 
     private void OnWeatherUpdated(WeatherSnapshot snapshot)
@@ -293,6 +352,238 @@ public sealed class TrayApp : ApplicationContext
         _notesEditorForm.Activate();
     }
 
+    private void OnSettingsClicked(object? sender, EventArgs e)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        if (_settingsForm is not null && !_settingsForm.IsDisposed)
+        {
+            if (_settingsForm.WindowState == FormWindowState.Minimized)
+            {
+                _settingsForm.WindowState = FormWindowState.Normal;
+            }
+
+            _settingsForm.BringToFront();
+            _settingsForm.Activate();
+            return;
+        }
+
+        _settings.StartWithWindows = StartupHelper.IsEnabled();
+        _settingsForm = new SettingsForm(
+            initialSettings: _settings,
+            onApplyAsync: ApplySettingsAsync,
+            onPalettePreview: PreviewPaletteAcrossMonitors,
+            onRevertPreview: RevertThemePreview,
+            windowIcon: _trayIcon);
+
+        _settingsForm.FormClosed += (_, _) => _settingsForm = null;
+        _settingsForm.Show();
+        _settingsForm.Activate();
+    }
+
+    private void PreviewPaletteAcrossMonitors(ThemePalette palette)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        BroadcastToAllMonitors(form => form.SetThemePalette(palette));
+    }
+
+    private void RevertThemePreview()
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        BroadcastToAllMonitors(form => form.SetThemePalette(_activePalette));
+    }
+
+    private async Task<SettingsApplyResult> ApplySettingsAsync(AppSettings draft, Action<string> reportProgress)
+    {
+        if (_cleanedUp)
+        {
+            return new SettingsApplyResult(false, "Uygulama kapanıyor.", _settings.Clone());
+        }
+
+        AppSettings updated = draft.Clone();
+        updated.Normalize();
+
+        List<string> warnings = [];
+
+        // 1. Resolve city via Open-Meteo Geocoding when city name changed.
+        bool cityChanged = !string.Equals(updated.WeatherCity, _settings.WeatherCity, StringComparison.OrdinalIgnoreCase);
+        if (cityChanged)
+        {
+            reportProgress($"Şehir aranıyor: {updated.WeatherCity}...");
+            GeocodingResult? geo = await _weatherService.SearchCityAsync(updated.WeatherCity);
+            if (geo is not null)
+            {
+                updated.WeatherCity = geo.Name;
+                updated.Latitude = geo.Latitude;
+                updated.Longitude = geo.Longitude;
+                _weatherService.UpdateLocation(geo.Name, geo.Latitude, geo.Longitude);
+            }
+            else
+            {
+                warnings.Add($"'{updated.WeatherCity}' bulunamadı; önceki konum ({_settings.WeatherCity}) korundu.");
+                updated.WeatherCity = _settings.WeatherCity;
+                updated.Latitude = _settings.Latitude;
+                updated.Longitude = _settings.Longitude;
+            }
+        }
+
+        // 2. Convert custom GIF to ASCII frames if CustomGif is selected and changed.
+        GifAsciiData? gifDataToApply = _cachedGifData;
+        if (updated.Effect == AsciiEffect.CustomGif)
+        {
+            bool needsReload = gifDataToApply is null
+                || !string.Equals(_loadedGifPath, updated.CustomGifPath, StringComparison.OrdinalIgnoreCase);
+
+            if (needsReload)
+            {
+                reportProgress("GIF ASCII karelere dönüştürülüyor...");
+                try
+                {
+                    gifDataToApply = await GifAsciiConverter.ConvertFromFileAsync(updated.CustomGifPath);
+                    _cachedGifData = gifDataToApply;
+                    _loadedGifPath = updated.CustomGifPath;
+                }
+                catch (Exception ex)
+                {
+                    Trace.TraceWarning($"[AsciiWallpaper][GIF] Dönüştürme hatası: {ex.Message}");
+                    warnings.Add($"GIF yüklenemedi: {ex.Message}");
+                    updated.Effect = _selectedEffect == AsciiEffect.CustomGif
+                        ? AsciiEffect.MatrixRain
+                        : _selectedEffect;
+                }
+            }
+        }
+
+        // 3. Apply Windows startup registration via HKCU\...\Run.
+        if (updated.StartWithWindows != StartupHelper.IsEnabled())
+        {
+            bool startupOk = StartupHelper.SetEnabled(updated.StartWithWindows);
+            if (!startupOk)
+            {
+                warnings.Add("Windows başlangıç ayarı güncellenemedi.");
+                updated.StartWithWindows = StartupHelper.IsEnabled();
+            }
+        }
+
+        // 4. Persist to settings.json and broadcast to all monitors immediately.
+        bool saved = _settingsService.Save(updated);
+        if (!saved)
+        {
+            warnings.Add("settings.json dosyasına yazılamadı.");
+        }
+
+        _settings = updated.Clone();
+        _selectedEffect = _settings.Effect;
+        _activePalette = ColorThemeInfo.ResolvePalette(_settings);
+        _effectParams = EffectParamsPayload.FromSettings(_settings);
+        _targetFps = _settings.TargetFps;
+        _widgetVisibility = new WidgetVisibilityState(
+            Clock: _settings.ShowClock,
+            Weather: _settings.ShowWeather,
+            Media: _settings.ShowMedia,
+            Notes: _settings.ShowNotes);
+        _widgetLayout = BuildWidgetLayout(_settings);
+
+        SyncTrayMenuState();
+
+        BroadcastToAllMonitors(form =>
+        {
+            form.SetThemePalette(_activePalette);
+            form.SetEffectParams(_effectParams);
+            form.SetFps(_targetFps);
+            if (_selectedEffect == AsciiEffect.CustomGif && _cachedGifData is not null)
+            {
+                form.SetGifData(_cachedGifData);
+            }
+
+            form.SetEffect(_selectedEffect);
+        });
+
+        PushToWidgetMonitors(form =>
+        {
+            form.SetWidgetLayout(_widgetLayout);
+            form.SetWidgetVisibility(_widgetVisibility);
+        });
+
+        if (warnings.Count > 0)
+        {
+            return new SettingsApplyResult(false, string.Join(" ", warnings), _settings.Clone());
+        }
+
+        return new SettingsApplyResult(true, "Ayarlar kaydedildi ve tüm monitörlere uygulandı.", _settings.Clone());
+    }
+
+    private async Task LoadAndBroadcastGifAsync(string gifPath)
+    {
+        try
+        {
+            GifAsciiData data = await GifAsciiConverter.ConvertFromFileAsync(gifPath);
+            if (_cleanedUp)
+            {
+                return;
+            }
+
+            _cachedGifData = data;
+            _loadedGifPath = gifPath;
+            BroadcastToAllMonitors(form => form.SetGifData(data));
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AsciiWallpaper][GIF] Başlangıç GIF'i yüklenemedi: {ex.Message}");
+        }
+    }
+
+    private static WidgetLayoutState BuildWidgetLayout(AppSettings settings)
+    {
+        return new WidgetLayoutState(
+            Position: settings.WidgetPosition.ToString(),
+            Order: [.. WidgetLayoutInfo.NormalizeOrder(settings.WidgetOrder)]);
+    }
+
+    private void SyncTrayMenuState()
+    {
+        _suppressMenuEvents = true;
+        try
+        {
+            foreach (KeyValuePair<AsciiEffect, ToolStripMenuItem> pair in _effectMenuItems)
+            {
+                pair.Value.Checked = pair.Key == _selectedEffect;
+            }
+
+            _clockWidgetMenuItem.Checked = _widgetVisibility.Clock;
+            _weatherWidgetMenuItem.Checked = _widgetVisibility.Weather;
+            _mediaWidgetMenuItem.Checked = _widgetVisibility.Media;
+            _notesWidgetMenuItem.Checked = _widgetVisibility.Notes;
+        }
+        finally
+        {
+            _suppressMenuEvents = false;
+        }
+    }
+
+    private void BroadcastToAllMonitors(Action<AsciiCanvasForm> updateAction)
+    {
+        for (int i = 0; i < _canvasForms.Count; i++)
+        {
+            AsciiCanvasForm form = _canvasForms[i];
+            if (!form.IsDisposed)
+            {
+                updateAction(form);
+            }
+        }
+    }
+
     private void SelectEffect(AsciiEffect effect)
     {
         if (_cleanedUp)
@@ -300,20 +591,31 @@ public sealed class TrayApp : ApplicationContext
             return;
         }
 
-        _selectedEffect = effect;
-        foreach (KeyValuePair<AsciiEffect, ToolStripMenuItem> pair in _effectMenuItems)
+        if (effect == AsciiEffect.CustomGif)
         {
-            pair.Value.Checked = pair.Key == effect;
-        }
-
-        for (int i = 0; i < _canvasForms.Count; i++)
-        {
-            AsciiCanvasForm form = _canvasForms[i];
-            if (!form.IsDisposed)
+            if (string.IsNullOrWhiteSpace(_settings.CustomGifPath) || !File.Exists(_settings.CustomGifPath))
             {
-                form.SetEffect(effect);
+                OnSettingsClicked(this, EventArgs.Empty);
+                return;
+            }
+
+            if (_cachedGifData is null || !string.Equals(_loadedGifPath, _settings.CustomGifPath, StringComparison.OrdinalIgnoreCase))
+            {
+                _ = LoadAndBroadcastGifAsync(_settings.CustomGifPath);
+            }
+            else
+            {
+                BroadcastToAllMonitors(form => form.SetGifData(_cachedGifData));
             }
         }
+
+        _selectedEffect = effect;
+        _settings.Effect = effect;
+        _settingsService.Save(_settings);
+
+        SyncTrayMenuState();
+        BroadcastToAllMonitors(form => form.SetEffect(effect));
+        _settingsForm?.SyncFromSettings(_settings);
     }
 
     private void OnPauseToggleClicked(object? sender, EventArgs e)
@@ -381,10 +683,7 @@ public sealed class TrayApp : ApplicationContext
     {
         try
         {
-            string userDataFolder = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "AsciiWallpaper",
-                "WebView2");
+            string userDataFolder = AsciiCanvasForm.GetWebViewUserDataFolder();
 
             _sharedWebViewEnvironment = await CoreWebView2Environment.CreateAsync(
                 browserExecutableFolder: null,
@@ -477,6 +776,21 @@ public sealed class TrayApp : ApplicationContext
         catch (Exception ex)
         {
             Trace.TraceWarning($"[AsciiWallpaper][TrayApp] NotesService ayrılırken hata: {ex.Message}");
+        }
+
+        try
+        {
+            if (_settingsForm is not null && !_settingsForm.IsDisposed)
+            {
+                _settingsForm.Close();
+                _settingsForm.Dispose();
+            }
+
+            _settingsForm = null;
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AsciiWallpaper][TrayApp] SettingsForm kapatılırken hata: {ex.Message}");
         }
 
         try

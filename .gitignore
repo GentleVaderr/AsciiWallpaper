@@ -8,3 +8,5 @@ obj/
 *.sln.docstates
 *.cache
 *.log
+publish/
+

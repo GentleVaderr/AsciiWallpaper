@@ -15,6 +15,29 @@ public sealed record WidgetVisibilityState(
 }
 
 /// <summary>
+/// Desktop anchor position and display ordering for terminal widgets.
+/// </summary>
+public sealed record WidgetLayoutState(
+    [property: JsonPropertyName("position")] string Position,
+    [property: JsonPropertyName("order")] string[] Order)
+{
+    public static WidgetLayoutState Default { get; } = new(
+        Position: "TopRight",
+        Order: ["Clock", "Weather", "Media", "Notes"]);
+
+    public bool HasSameLayoutAs(WidgetLayoutState? other)
+    {
+        if (other is null)
+        {
+            return false;
+        }
+
+        return string.Equals(Position, other.Position, StringComparison.Ordinal)
+            && Order.AsSpan().SequenceEqual(other.Order);
+    }
+}
+
+/// <summary>
 /// Immutable snapshot of weather data returned by Open-Meteo.
 /// </summary>
 public sealed record WeatherSnapshot(

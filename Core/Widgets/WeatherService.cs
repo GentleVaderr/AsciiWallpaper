@@ -6,6 +6,15 @@ using System.Text.Json;
 namespace AsciiWallpaper.Core.Widgets;
 
 /// <summary>
+/// Resolved geographic coordinates returned by Open-Meteo Geocoding API.
+/// </summary>
+public sealed record GeocodingResult(
+    string Name,
+    string? Country,
+    double Latitude,
+    double Longitude);
+
+/// <summary>
 /// Periodically fetches current weather from Open-Meteo (API-key-free) every 20 minutes.
 /// Silently retains the last valid reading or an OFFLINE state if the network is unavailable.
 /// </summary>
@@ -91,6 +100,92 @@ public sealed class WeatherService : IDisposable
         if (shouldRefresh)
         {
             _ = FetchOnceAsync(_cts.Token);
+        }
+    }
+
+    /// <summary>
+    /// Resolves a city name to latitude and longitude using the API-key-free Open-Meteo Geocoding API.
+    /// Returns <see langword="null"/> if the city is not found or the request fails.
+    /// </summary>
+    public async Task<GeocodingResult?> SearchCityAsync(string cityName, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(cityName))
+        {
+            return null;
+        }
+
+        lock (_syncRoot)
+        {
+            if (_disposed)
+            {
+                return null;
+            }
+        }
+
+        string trimmedCity = cityName.Trim();
+        string url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(trimmedCity)}&count=1&language=tr";
+
+        try
+        {
+            using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
+                _cts.Token,
+                cancellationToken);
+
+            using HttpResponseMessage response = await _httpClient
+                .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
+                .ConfigureAwait(false);
+
+            response.EnsureSuccessStatusCode();
+
+            await using Stream stream = await response.Content
+                .ReadAsStreamAsync(linkedCts.Token)
+                .ConfigureAwait(false);
+
+            using JsonDocument doc = await JsonDocument
+                .ParseAsync(stream, cancellationToken: linkedCts.Token)
+                .ConfigureAwait(false);
+
+            if (!doc.RootElement.TryGetProperty("results", out JsonElement results)
+                || results.ValueKind != JsonValueKind.Array
+                || results.GetArrayLength() == 0)
+            {
+                return null;
+            }
+
+            JsonElement first = results[0];
+            double? lat = TryReadDouble(first, "latitude");
+            double? lon = TryReadDouble(first, "longitude");
+            if (!lat.HasValue || !lon.HasValue)
+            {
+                return null;
+            }
+
+            string resolvedName = trimmedCity;
+            if (first.TryGetProperty("name", out JsonElement nameEl)
+                && nameEl.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(nameEl.GetString()))
+            {
+                resolvedName = nameEl.GetString()!.Trim();
+            }
+
+            string? country = null;
+            if (first.TryGetProperty("country", out JsonElement countryEl)
+                && countryEl.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(countryEl.GetString()))
+            {
+                country = countryEl.GetString()!.Trim();
+            }
+
+            return new GeocodingResult(resolvedName, country, lat.Value, lon.Value);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AsciiWallpaper][Weather] Şehir araması başarısız ({trimmedCity}): {ex.Message}");
+            return null;
         }
     }
 
