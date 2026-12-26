@@ -49,10 +49,17 @@ public sealed class FullscreenMonitor : IDisposable
     private const int FullscreenTolerancePx = 2;
     private const uint MonitorDefaultToNearest = 0x00000002;
     private const uint DwmwaCloaked = 14;
+    private const uint ProcessQueryLimitedInformation = 0x1000;
 
     private readonly System.Windows.Forms.Timer _pollTimer;
     private readonly uint _currentProcessId;
     private readonly char[] _classNameBuffer = new char[256];
+    private readonly char[] _processPathBuffer = new char[1024];
+
+    private string[] _exemptProcessNames = [];
+    private IntPtr _cachedExemptWindow;
+    private uint _cachedExemptProcessId;
+    private bool _cachedIsExempt;
 
     private FullscreenState _currentState = FullscreenState.None;
     private bool _disposed;
@@ -73,6 +80,15 @@ public sealed class FullscreenMonitor : IDisposable
     public event Action<FullscreenState>? FullscreenStateChanged;
 
     public FullscreenState CurrentState => _currentState;
+
+    /// <summary>
+    /// Sets the process names (without .exe) whose fullscreen windows must not pause the wallpaper.
+    /// </summary>
+    public void SetExemptProcesses(IReadOnlyCollection<string> processNames)
+    {
+        _exemptProcessNames = [.. processNames];
+        _cachedExemptWindow = IntPtr.Zero;
+    }
 
     public void Start()
     {
@@ -216,6 +232,11 @@ public sealed class FullscreenMonitor : IDisposable
             return FullscreenState.None;
         }
 
+        if (IsExemptProcess(foreground, processId))
+        {
+            return FullscreenState.None;
+        }
+
         Rectangle monitorBounds = new(
             monitorRect.Left,
             monitorRect.Top,
@@ -229,6 +250,63 @@ public sealed class FullscreenMonitor : IDisposable
             windowRect.Bottom - windowRect.Top);
 
         return new FullscreenState(true, monitorBounds, windowBounds);
+    }
+
+    /// <summary>
+    /// Checks the window's process against the exemption list, caching the answer per window.
+    /// If the process name cannot be read, the window is treated as non-exempt.
+    /// </summary>
+    private bool IsExemptProcess(IntPtr hWnd, uint processId)
+    {
+        if (_exemptProcessNames.Length == 0)
+        {
+            return false;
+        }
+
+        if (hWnd == _cachedExemptWindow && processId == _cachedExemptProcessId)
+        {
+            return _cachedIsExempt;
+        }
+
+        IntPtr process = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+        if (process == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        int pathLength = _processPathBuffer.Length;
+        bool success;
+        try
+        {
+            success = QueryFullProcessImageName(process, 0, _processPathBuffer, ref pathLength);
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
+
+        if (!success)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> processName =
+            Path.GetFileNameWithoutExtension(_processPathBuffer.AsSpan(0, pathLength));
+
+        bool isExempt = false;
+        for (int i = 0; i < _exemptProcessNames.Length; i++)
+        {
+            if (processName.Equals(_exemptProcessNames[i], StringComparison.OrdinalIgnoreCase))
+            {
+                isExempt = true;
+                break;
+            }
+        }
+
+        _cachedExemptWindow = hWnd;
+        _cachedExemptProcessId = processId;
+        _cachedIsExempt = isExempt;
+        return isExempt;
     }
 
     private static bool IsWindowCloaked(IntPtr hWnd)
@@ -297,6 +375,24 @@ public sealed class FullscreenMonitor : IDisposable
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(
+        uint dwDesiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle,
+        uint dwProcessId);
+
+    [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageName(
+        IntPtr hProcess,
+        uint dwFlags,
+        [Out] char[] lpExeName,
+        ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(

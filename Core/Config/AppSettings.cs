@@ -599,6 +599,7 @@ public sealed class AppSettings
     public const int MaxWidgetBgOpacity = 100;
     public const int DefaultWidgetBgOpacity = 82;
 
+    private static readonly string[] DefaultFullscreenPauseExemptProcesses = ["wezterm-gui"];
     private static readonly string[] ValidDonutCharStyles = ["Classic", "Smooth", "Blocks"];
     private static readonly string[] ValidDonutColorModes = ["ThemeGradient", "SolidPrimary", "DepthFade"];
     private static readonly string[] ValidFireColorModes = ["Classic", "Theme", "BluePlasma", "Emerald"];
@@ -658,6 +659,11 @@ public sealed class AppSettings
 
     public List<string> WidgetOrder { get; set; } = [.. WidgetLayoutInfo.DefaultOrder];
 
+    /// <summary>
+    /// Process names (without .exe) that never trigger the fullscreen auto-pause, e.g. translucent terminals.
+    /// </summary>
+    public List<string> FullscreenPauseExemptProcesses { get; set; } = [.. DefaultFullscreenPauseExemptProcesses];
+
     public bool StartWithWindows { get; set; }
 
     public void Normalize()
@@ -683,6 +689,7 @@ public sealed class AppSettings
         }
 
         WidgetOrder = WidgetLayoutInfo.NormalizeOrder(WidgetOrder);
+        FullscreenPauseExemptProcesses = NormalizeProcessNames(FullscreenPauseExemptProcesses);
 
         TargetFps = Math.Clamp(TargetFps, MinFps, MaxFps);
         CustomGifPath = CustomGifPath?.Trim() ?? string.Empty;
@@ -743,8 +750,35 @@ public sealed class AppSettings
         ShowNotes = ShowNotes,
         WidgetPosition = WidgetPosition,
         WidgetOrder = WidgetLayoutInfo.NormalizeOrder(WidgetOrder),
+        FullscreenPauseExemptProcesses = NormalizeProcessNames(FullscreenPauseExemptProcesses),
         StartWithWindows = StartWithWindows
     };
+
+    private static List<string> NormalizeProcessNames(List<string>? rawNames)
+    {
+        // Missing list falls back to defaults; an explicitly empty list disables the exemption.
+        if (rawNames is null)
+        {
+            return [.. DefaultFullscreenPauseExemptProcesses];
+        }
+
+        List<string> result = new(rawNames.Count);
+        foreach (string? rawName in rawNames)
+        {
+            string name = rawName?.Trim() ?? string.Empty;
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                name = name[..^4].TrimEnd();
+            }
+
+            if (name.Length > 0 && !result.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                result.Add(name);
+            }
+        }
+
+        return result;
+    }
 
     private static string NormalizeChoice(string? value, string[] validChoices, string fallback)
     {

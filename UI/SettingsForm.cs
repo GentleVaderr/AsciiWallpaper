@@ -1138,6 +1138,7 @@ public sealed class SettingsForm : Form
             ShowNotes = _notesCheckBox.Checked,
             WidgetPosition = widgetPosition,
             WidgetOrder = WidgetLayoutInfo.NormalizeOrder(widgetOrder),
+            FullscreenPauseExemptProcesses = [.. _baseSettings.FullscreenPauseExemptProcesses],
             StartWithWindows = _startupCheckBox.Checked
         };
     }

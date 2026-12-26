@@ -74,6 +74,7 @@ public sealed class TrayApp : ApplicationContext
 
         _workerWHelper = new WorkerWHelper();
         _fullscreenMonitor = new FullscreenMonitor();
+        _fullscreenMonitor.SetExemptProcesses(_settings.FullscreenPauseExemptProcesses);
         _fullscreenMonitor.FullscreenStateChanged += OnFullscreenStateChanged;
 
         _weatherService = new WeatherService(
@@ -484,6 +485,7 @@ public sealed class TrayApp : ApplicationContext
         }
 
         _settings = updated.Clone();
+        _fullscreenMonitor.SetExemptProcesses(_settings.FullscreenPauseExemptProcesses);
         _selectedEffect = _settings.Effect;
         _activePalette = ColorThemeInfo.ResolvePalette(_settings);
         _effectParams = EffectParamsPayload.FromSettings(_settings);

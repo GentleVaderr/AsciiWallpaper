@@ -9,7 +9,7 @@ Tek bir taşınabilir `.exe` dosyası olarak çalışır, sistem tepsisinden yö
 ## Özellikler & İşleyiş
 
 - **Windows 11 24H2+ & Çoklu Monitör Desteği:** `WorkerW` / `Progman` entegrasyonu ve tüm monitörler arasında paylaşımlı tek `CoreWebView2Environment` (DirectComposition) ile masaüstü ikonlarının arkasında akıcı ve düşük bellekli çizim.
-- **Tam Ekran Otomatik Duraklatma (Fullscreen Auto-Pause):** Herhangi bir monitörde tam ekran oyun, video veya uygulama algılandığında ilgili monitörün animasyon döngüsünü ve widget zamanlayıcısını otomatik durdurur; çıkıldığında kaldığı yerden devam eder.
+- **Tam Ekran Otomatik Duraklatma (Fullscreen Auto-Pause):** Herhangi bir monitörde tam ekran oyun, video veya uygulama algılandığında ilgili monitörün animasyon döngüsünü ve widget zamanlayıcısını otomatik durdurur; çıkıldığında kaldığı yerden devam eder. WezTerm varsayılan olarak bunun dışındadır; istisna listesi `%AppData%\AsciiWallpaper\settings.json` içindeki `FullscreenPauseExemptProcesses` alanından düzenlenir (uygulamayı kapatıp düzenleyin).
 - **12 Canlı ASCII Efekti:**
   - `Matrix Rain` — Klasik düşen karakter yağmuru
   - `ASCII Wave` — Akışkan trigonometrik ASCII dalga yüzeyi
