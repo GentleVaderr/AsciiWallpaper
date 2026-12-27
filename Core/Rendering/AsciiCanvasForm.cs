@@ -1403,19 +1403,23 @@ public sealed class AsciiCanvasForm : Form
     return pos;
   }
 
+  function isMediaVisible() {
+    return !!(widgetVisibility.media && mediaState && mediaState.hasMedia);
+  }
+
   function renderMediaWidget(force) {
     if (!showWidgets || !widgetVisibility.media) {
       return;
     }
 
-    if (!mediaState || !mediaState.hasMedia) {
+    if (!isMediaVisible()) {
       if (!force && lastMediaProgressKey === 'NO_MEDIA') {
         return;
       }
       lastMediaProgressKey = 'NO_MEDIA';
-      mediaEl.innerHTML = buildBoxHtml('MEDYA', [
-        { html: `<span class="t-muted">[ NO MEDIA ]</span>`, center: true }
-      ]);
+      mediaEl.innerHTML = '';
+      mediaEl.classList.add('hidden');
+      updateColumnVisibility();
       return;
     }
 
@@ -1465,6 +1469,8 @@ public sealed class AsciiCanvasForm : Form
       { html: `<span class="t-muted">  ${escapeHtml(artistText)}</span>`, center: false },
       { html: progressHtml, center: false }
     ]);
+    mediaEl.classList.remove('hidden');
+    updateColumnVisibility();
   }
 
   function getValidNoteLines() {
@@ -1487,7 +1493,7 @@ public sealed class AsciiCanvasForm : Form
       return;
     }
     const hasVisibleNotes = widgetVisibility.notes && getValidNoteLines().length > 0;
-    const anyVisible = widgetVisibility.clock || widgetVisibility.weather || widgetVisibility.media || hasVisibleNotes;
+    const anyVisible = widgetVisibility.clock || widgetVisibility.weather || isMediaVisible() || hasVisibleNotes;
     widgetColumnEl.classList.toggle('hidden', !anyVisible);
   }
 
@@ -1578,7 +1584,7 @@ public sealed class AsciiCanvasForm : Form
 
     clockEl.classList.toggle('hidden', !widgetVisibility.clock);
     weatherEl.classList.toggle('hidden', !widgetVisibility.weather);
-    mediaEl.classList.toggle('hidden', !widgetVisibility.media);
+    mediaEl.classList.toggle('hidden', !isMediaVisible());
 
     if (widgetVisibility.clock) renderClockWidget(true);
     if (widgetVisibility.weather) renderWeatherWidget();
