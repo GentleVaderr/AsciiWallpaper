@@ -1,108 +1,162 @@
-# AsciiWallpaper
+<div align="center">
 
-Windows 10 ve Windows 11 (24H2 çoklu monitör uyumlu) için geliştirilmiş; düşük kaynak tüketimli, canlı terminal estetiğinde **ASCII duvar kağıdı motoru ve masaüstü widget paketi**.
+# >_ AsciiWallpaper
 
-Tek bir taşınabilir `.exe` dosyası olarak çalışır, sistem tepsisinden yönetilir ve tam ekran oyun veya uygulama açıldığında kendini otomatik olarak duraklatarak **%0 CPU/GPU** tüketir.
+**Masaüstü ikonlarınızın arkasında yaşayan, canlı bir ASCII duvar kağıdı.**<br>
+12 animasyonlu efekt, 13 tema ve terminal görünümlü saat, hava durumu, medya ve not widget'ları.
 
----
+[![Sürüm](https://img.shields.io/github/v/release/GentleVaderr/AsciiWallpaper?style=flat-square&label=s%C3%BCr%C3%BCm&color=cba6f7&labelColor=181825)](https://github.com/GentleVaderr/AsciiWallpaper/releases/latest)
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-89b4fa?style=flat-square&labelColor=181825)
+![.NET 8](https://img.shields.io/badge/.NET-8-a6e3a1?style=flat-square&labelColor=181825)
 
-## Özellikler & İşleyiş
+### [⬇ AsciiWallpaper.exe indir](https://github.com/GentleVaderr/AsciiWallpaper/releases/latest/download/AsciiWallpaper.exe)
 
-- **Windows 11 24H2+ & Çoklu Monitör Desteği:** `WorkerW` / `Progman` entegrasyonu ve tüm monitörler arasında paylaşımlı tek `CoreWebView2Environment` (DirectComposition) ile masaüstü ikonlarının arkasında akıcı ve düşük bellekli çizim.
-- **Tam Ekran Otomatik Duraklatma (Fullscreen Auto-Pause):** Herhangi bir monitörde tam ekran oyun, video veya uygulama algılandığında ilgili monitörün animasyon döngüsünü ve widget zamanlayıcısını otomatik durdurur; çıkıldığında kaldığı yerden devam eder. WezTerm varsayılan olarak bunun dışındadır; istisna listesi `%AppData%\AsciiWallpaper\settings.json` içindeki `FullscreenPauseExemptProcesses` alanından düzenlenir (uygulamayı kapatıp düzenleyin).
-- **12 Canlı ASCII Efekti:**
-  - `Matrix Rain` — Klasik düşen karakter yağmuru
-  - `ASCII Wave` — Akışkan trigonometrik ASCII dalga yüzeyi
-  - `Starfield` — 3B derinlikli uzay yolculuğu
-  - `Yıldızlı Gece (StarryNight)` — Yanıp sönen yıldızlar, hilal, ince bulutlar ve kayan yıldızlar
-  - `Okyanus Dalgaları (OceanWaves)` — Çok katmanlı sinüs dalgaları ve köpük tepeleri
-  - `Girişim Dalgaları (RippleWaves)` — Hareketli merkezlerden yayılan dairesel dalga girişimleri
-  - `Plazma Akışı (PlasmaFlow)` — Birincil ve ikincil tema renkleri arasında geçişli 2B plazma alanı
-  - `Yağmurlu Gece (RainStorm)` — Katmanlı eğik yağmur damlaları ve alt kenar su sıçrama halkaları
-  - `Conway's Game of Life` — Durağanlaştığında kendini yeniden tohumlayan hücresel otomat
-  - `Dönen Donut (SpinningDonut)` — Hız (`0.2x–3.0x`), ölçek (`0.5x–1.6x`), karakter seti (`Classic`, `Smooth`, `Blocks`) ve renk modu (`ThemeGradient`, `SolidPrimary`, `DepthFade`) ayarlanabilen 3B torus
-  - `ASCII Ateş (Fire)` — Yoğunluk (`%40–%100`), rüzgar (`-3..+3`), türbülans (`1–5`), karakter seti ve 4 alev paleti (`Classic`, `Theme`, `BluePlasma`, `Emerald`) ayarlanabilen DOOM tarzı ısı yayılımı
-  - `Özel GIF (CustomGif)` — Seçtiğiniz herhangi bir `.gif` dosyasını kare gecikmeleriyle birlikte canlı ASCII animasyonuna dönüştürür
-- **Terminal Masaüstü Widget'ları (Birincil Monitör):**
-  - **Saat:** Blok ASCII büyük rakamlı canlı saat ve Türkçe tarih
-  - **Hava Durumu:** API anahtarı gerektirmeyen **Open-Meteo** entegrasyonu ve yerleşik şehir arama (Geocoding)
-  - **Medya (SMTC):** Spotify, tarayıcı ve diğer Windows medya oynatıcılarından canlı parça bilgisi, ilerleme çubuğu ve sistem tepsisinden oynat/duraklat/önceki/sonraki kontrolü
-  - **Notlar:** Koyu temalı dahili editörle hızlı masaüstü notları (uzun satırlarda otomatik alt satıra geçiş, notlar boşsa otomatik gizlenme)
-  - **Esnek Konum & Sıralama:** 8 ekran konumu (`Sol Üst`, `Sol Orta`, `Sol Alt`, `Üst Orta`, `Alt Orta`, `Sağ Üst`, `Sağ Orta`, `Sağ Alt`) — görev çubuğunun altında kalmaması için güvenli alt boşluk — ve özelleştirilebilir widget sırası.
-- **Koyu Temalı Sekmeli Ayarlar & Sistem Entegrasyonu:**
-  - `Efektler`, `Görünüm & Renkler` ve `Widget & Sistem` sekmeleri
-  - 10–60 FPS sınırlayıcısı
-  - Yönetici izni gerektirmeden **Windows ile birlikte başlat** (`HKCU\...\Run`)
-  - Çift açılmayı önleyen tek örnek (**Single-Instance Mutex**) koruması
-  - Tüm ayarlar `%AppData%\AsciiWallpaper\settings.json`, notlar `%AppData%\AsciiWallpaper\notes.txt`, WebView2 önbelleği `%LocalAppData%\AsciiWallpaper\WebView2` altında saklanır.
+<img src="docs/images/demo.gif" width="760" alt="Sırayla Matrix yağmuru, yıldızlı gece, dönen donut, ateş ve okyanus efektleri; sağda saat, hava durumu, medya ve not widget'ları">
 
----
+</div>
 
-## Renk Temaları & Özel Palet Editörü
+## Neden AsciiWallpaper?
 
-AsciiWallpaper, hem arka plan ASCII efektlerini hem de masaüstü widget'larını `:root` CSS değişkenleri ve çok renkli palet rampalarıyla anlık güncelleyen **13 hazır tema** + **Özel (Custom)** tema editörü içerir. Ayrıca **Widget Opaklığı (`0%–100%`)** tüm temalarda canlı olarak ayarlanabilir.
+- **Tam ekranda durur.** Bir monitörde tam ekran oyun veya video açıldığında o monitörün animasyonu ve widget zamanlayıcısı durur, çıkınca devam eder.
+- **İkonlarınızın arkasında kalır.** Masaüstü ikonları üstte ve tıklanabilir kalır. Windows 11 24H2'nin yeni masaüstü yapısını da destekler.
+- **Her monitörde çalışır.** Efekt bağlı tüm monitörlerde görünür, widget'lar birincil monitörde durur.
+- **Tek dosyadır.** Kurulum, .NET yüklemesi veya yönetici izni istemez. Sistem tepsisinden yönetilir.
 
-| Tema | Arka Plan | Birincil Vurgu | İkincil Vurgu | Ana Metin | Soluk Metin |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Terminal Green** | `#0D1117` | `#00FF41` | `#2EA043` | `#E6EDF3` | `#8B949E` |
-| **Amber CRT** | `#0D1117` | `#FFB000` | `#FF6D00` | `#F5E6C8` | `#9E8B6E` |
-| **Cyber Cyan** | `#0D1117` | `#00E5FF` | `#38BDF8` | `#E6F4F9` | `#7D98A6` |
-| **Dracula** | `#282A36` | `#BD93F9` | `#FF79C6` | `#F8F8F2` | `#6272A4` |
-| **Catppuccin Mocha** | `#1E1E2E` | `#CBA6F7` | `#89B4FA` | `#CDD6F4` | `#6C7086` |
-| **Monokai** | `#272822` | `#A6E22E` | `#F92672` | `#F8F8F2` | `#75715E` |
-| **Tokyo Night** | `#1A1B26` | `#7AA2F7` | `#BB9AF7` | `#C0CAF5` | `#565F89` |
-| **Gruvbox Dark** | `#282828` | `#FABD2F` | `#FE8019` | `#EBDBB2` | `#928374` |
-| **Nord** | `#2E3440` | `#88C0D0` | `#81A1C1` | `#ECEFF4` | `#4C566A` |
-| **One Dark** | `#282C34` | `#61AFEF` | `#98C379` | `#ABB2BF` | `#5C6370` |
-| **Solarized Dark** | `#002B36` | `#268BD2` | `#2AA198` | `#839496` | `#586E75` |
-| **Rosé Pine** | `#191724` | `#C4A7E7` | `#EBBCBA` | `#E0DEF4` | `#6E6A86` |
-| **Kanagawa Wave** | `#1F1F28` | `#7E9CD8` | `#957FB8` | `#DCD7BA` | `#727169` |
-| **Özel (Custom)** | Kullanıcı tanımlı | Kullanıcı tanımlı | Kullanıcı tanımlı | Kullanıcı tanımlı | Kullanıcı tanımlı |
+## Özellikler
 
-> **Özel (Custom) Tema Editörü:** Ayarlar → **Görünüm & Renkler** sekmesinde 6 renk rolünün her biri için renk seçici ve `#RRGGBB` hex girişi, canlı mini terminal önizlemesi, **Seçili Temadan Kopyala** ve **Varsayılana Sıfırla** araçları bulunur.
+### 12 efekt
 
----
+<div align="center"><img src="docs/images/effects.png" width="760" alt="On iki ASCII efektinin Terminal Green temasındaki görünümü"></div>
 
-## Kurulum ve Kullanım
+Donut'un hızını ve boyutunu, ateşin yoğunluğunu, rüzgârını ve paletini ayarlayabilirsiniz. **Özel GIF** ile kendi `.gif` dosyanız canlı ASCII animasyonuna dönüşür.
 
-### Seçenek 1: Hazır Tek Dosya Sürümü İndir (Önerilen)
+### Terminal widget'ları
 
-Kurulum veya `.NET` yüklemesi gerektirmez (Windows 10/11'de yerleşik gelen Microsoft Edge WebView2 Runtime yeterlidir):
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/clock.png" alt="Saat widget'ı">
 
-1. [Releases sayfasından](https://github.com/GentleVaderr/AsciiWallpaper/releases/latest) `AsciiWallpaper.exe` dosyasını indirin.
-2. Dosyayı kalıcı bir klasöre taşıyın (ör. `C:\Apps\AsciiWallpaper\`).
-3. `AsciiWallpaper.exe` dosyasına çift tıklayın.
-   - *İlk çalıştırmada Windows SmartScreen uyarısı çıkarsa:* **Ek bilgi (More info) → Yine de çalıştır (Run anyway)** seçeneğini tıklayın.
-4. Sağ alt köşedeki **Sistem Tepsisi** ikonuna sağ tıklayıp **Ayarlar...** üzerinden efekt, tema, şehir, widget düzeni ve **Windows ile birlikte başlat** seçeneklerini dilediğiniz gibi yapılandırın.
+**Saat**<br>
+Blok karakterlerle çizilen büyük rakamlar ve Türkçe tarih.
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/weather.png" alt="Hava durumu widget'ı">
 
-**Kaldırmak için:** Sistem tepsisinden **Çıkış** yapın (açıksa başlangıç seçeneğini kapatın) ve `.exe` dosyasını silin. İsteğe bağlı olarak `%AppData%\AsciiWallpaper` ve `%LocalAppData%\AsciiWallpaper` klasörlerini de temizleyebilirsiniz.
+**Hava durumu**<br>
+Sıcaklık, durum ve rüzgâr. Şehrinizi yazmanız yeterli, hesap veya API anahtarı gerekmez.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/images/media.png" alt="Medya widget'ı">
 
----
+**Medya**<br>
+Spotify, tarayıcı ve diğer oynatıcılarda çalan parça ile ilerleme çubuğu. Oynatma kontrolleri tepsi menüsünde.
+</td>
+<td valign="top">
+<img src="docs/images/notes.png" alt="Notlar widget'ı">
 
-### Seçenek 2: Kaynak Koddan Derleme
+**Notlar**<br>
+Tepsi menüsündeki düzenleyiciyle yazdığınız kısa notlar masaüstünde durur. Not yoksa widget gizlenir.
+</td>
+</tr>
+</table>
 
-**Gereksinimler:** Windows 10/11 (x64) ve [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+Her widget'ı ayrı ayrı kapatabilir, sıralarını değiştirebilir ve ekrandaki sekiz konumdan birine yerleştirebilirsiniz.
+
+### 13 tema ve kendi paletiniz
+
+<div align="center"><img src="docs/images/themes.png" width="760" alt="Dokuz farklı temada aynı efekt ve widget'lar"></div>
+
+Terminal Green *(varsayılan)*, Amber CRT, Cyber Cyan, Dracula, Catppuccin Mocha, Monokai, Tokyo Night, Gruvbox Dark, Nord, One Dark, Solarized Dark, Rosé Pine ve Kanagawa Wave. İsterseniz altı rengi kendiniz seçin; değişiklikler anında önizlenir. Widget arka planının opaklığı %0 ile %100 arasında ayarlanır.
+
+## Kurulum
+
+1. [`AsciiWallpaper.exe`](https://github.com/GentleVaderr/AsciiWallpaper/releases/latest/download/AsciiWallpaper.exe) dosyasını indirip kalıcı bir klasöre koyun.
+2. Çalıştırın. Ayarlar için sistem tepsisindeki simgeye çift tıklayın.
+
+Windows 10 (19041 ve üzeri) veya Windows 11, 64 bit gerekir. Çizim için Microsoft Edge WebView2 Runtime kullanılır; Windows 11'de yüklü gelir, eksikse [Microsoft'tan kurabilirsiniz](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+> [!NOTE]
+> İlk çalıştırmada SmartScreen uyarısı çıkarsa **Ek bilgi → Yine de çalıştır** seçeneğini kullanın.
+
+> [!TIP]
+> Bilgisayar açılınca kendiliğinden başlaması için **Ayarlar → Widget & Sistem** sekmesinden **Windows ile birlikte başlat** seçeneğini açın.
+
+## Ayrıntılar
+
+<details>
+<summary><b>Efektler ve ayarları</b></summary>
+
+| Efekt | Açıklama |
+|---|---|
+| **Matrix Rain** | Klasik düşen karakter yağmuru. |
+| **ASCII Wave** | Akışkan, trigonometrik dalga yüzeyi. |
+| **Starfield** | 3B derinlikli uzay yolculuğu. |
+| **Yıldızlı Gece** | Yanıp sönen yıldızlar, hilal, ince bulutlar ve kayan yıldızlar. |
+| **Okyanus Dalgaları** | Çok katmanlı sinüs dalgaları ve köpük tepeleri. |
+| **Girişim Dalgaları** | Hareketli merkezlerden yayılan dairesel dalgalar. |
+| **Plazma Akışı** | Temanın iki vurgu rengi arasında geçen 2B plazma alanı. |
+| **Yağmurlu Gece** | Katmanlı eğik damlalar ve alt kenarda sıçrama halkaları. |
+| **Conway's Game of Life** | Durağanlaşınca kendini yeniden tohumlayan hücresel otomat. |
+| **Dönen Donut** | 3B torus. Hız (0.2x–3.0x), ölçek (0.5x–1.6x), karakter seti (`Classic`, `Smooth`, `Blocks`) ve renk modu (`ThemeGradient`, `SolidPrimary`, `DepthFade`) ayarlanır. |
+| **ASCII Ateş** | DOOM tarzı ısı yayılımı. Yoğunluk (%40–%100), rüzgâr (-3..+3), türbülans (1–5), karakter seti ve palet (`Classic`, `Theme`, `BluePlasma`, `Emerald`) ayarlanır. |
+| **Özel GIF** | Seçtiğiniz `.gif` dosyasını kare gecikmelerini koruyarak ASCII'ye dönüştürür (en fazla 600 kare). |
+
+Kare hızı tüm efektler için 10 ile 60 FPS arasında sınırlanabilir (varsayılan 24).
+
+</details>
+
+<details>
+<summary><b>Tam ekranda duraklatma ve istisnalar</b></summary>
+
+Öndeki pencere saniyede bir denetlenir; bir monitörü tamamen kaplıyorsa yalnızca o monitör duraklatılır.
+
+WezTerm varsayılan olarak bunun dışındadır, tam ekranken animasyon sürer. Başka uygulamalar eklemek için uygulamayı kapatıp `%AppData%\AsciiWallpaper\settings.json` içindeki listeye `.exe` uzantısı olmadan işlem adını yazın:
+
+```json
+"FullscreenPauseExemptProcesses": ["wezterm-gui", "WindowsTerminal"]
+```
+
+</details>
+
+<details>
+<summary><b>Veri konumları, ağ kullanımı ve kaldırma</b></summary>
+
+- **Ayarlar:** `%AppData%\AsciiWallpaper\settings.json`
+- **Notlar:** `%AppData%\AsciiWallpaper\notes.txt`
+- **WebView2 önbelleği:** `%LocalAppData%\AsciiWallpaper\WebView2`
+- **Windows ile başlatma:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+- **Ağ:** Hava durumu ve şehir araması için [Open-Meteo](https://open-meteo.com/) kullanılır.
+
+**Kaldırmak için** açıksa Windows ile başlatma seçeneğini kapatın, tepsiden **Çıkış** yapın ve `.exe` dosyasını silin. İsterseniz yukarıdaki iki `AsciiWallpaper` klasörünü de silebilirsiniz.
+
+</details>
+
+<details>
+<summary><b>Nasıl çalışıyor?</b></summary>
+
+- **C# / .NET 8 ve WinForms:** sistem tepsisi, ayarlar penceresi ve not düzenleyicisi.
+- **WebView2 ve HTML5 Canvas 2D:** efektler ve widget'lar. Tüm monitörler tek bir WebView2 ortamını paylaşır.
+- **Win32 (`Progman` / `WorkerW`):** her monitör için bir pencere, masaüstü ikonlarının hemen arkasına yerleştirilir. Çıkışta özgün duvar kağıdı geri gelir. Masaüstü katmanı bulunamazsa uygulama çökmez, güvenli moda geçer.
+- **Windows SMTC:** çalan parça bilgisi ve oynatma kontrolü.
+
+</details>
+
+## Geliştirme
+
+.NET 10 SDK gerekir (sürüm `global.json` dosyasında sabitlenmiştir); uygulama .NET 8'i hedefler.
 
 ```powershell
 git clone https://github.com/GentleVaderr/AsciiWallpaper.git
 cd AsciiWallpaper
+
+# Uygulamayı çalıştırma
 dotnet run
-```
 
-Kendi tek dosya bağımsız `.exe` çıktınızı üretmek için:
-
-```powershell
+# Tek dosya, bağımsız .exe üretme
 dotnet publish -c Release -r win-x64 --self-contained true -p:EnableCompressionInSingleFile=true -o ./publish
 ```
 
-Çıktı `./publish/AsciiWallpaper.exe` konumunda tek dosya olarak oluşturulur.
-
----
-
-## Teknoloji Yığını
-
-- **C# / .NET 8** (`net8.0-windows10.0.19041.0`)
-- **WinForms** (Sistem Tepsisi + koyu temalı ayarlar ve not editörü)
-- **Microsoft WebView2** (DirectComposition, paylaşımlı ortam, HTML5 Canvas 2D)
-- **Win32 P/Invoke** (`WorkerW` / `Progman` çoklu monitör katmanlama, tam ekran algılama, `HKCU\Run` başlangıç kaydı)
-- **Windows SMTC** (Sistem medya oturumu kontrolü) & **Open-Meteo API** (Hava durumu & Geocoding)
+Çıktı `./publish/AsciiWallpaper.exe` konumunda oluşur.
